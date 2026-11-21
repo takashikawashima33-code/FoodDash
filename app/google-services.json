@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "667177390150",
+    "project_id": "fooddash-ad11f",
+    "storage_bucket": "fooddash-ad11f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:667177390150:android:edaa4162bed228a76fba47",
+        "android_client_info": {
+          "package_name": "com.fooddash.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "667177390150-v3nd75ejsi91g47r8qoe5q5172kjlkj6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.fooddash.app",
+            "certificate_hash": "6ca2ce830045294f3559c79ec57c740783285218"
+          }
+        },
+        {
+          "client_id": "667177390150-8c26pkemovlvbtiqqtq10rolntlp7od7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDfD6MNfCqItOBegNulnrFq8vQhgZCeS3U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "667177390150-8c26pkemovlvbtiqqtq10rolntlp7od7.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

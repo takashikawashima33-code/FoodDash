@@ -1,0 +1,366 @@
+package com.fooddash.app.screens.admin
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fastfood
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fooddash.app.model.Order
+import com.fooddash.app.screens.admin.components.EmptyOrdersView
+import com.fooddash.app.screens.admin.components.OrderCategoryFilterRow
+import com.fooddash.app.screens.admin.components.PrimaryOrange
+import com.fooddash.app.screens.admin.components.TextDark
+import com.fooddash.app.screens.admin.components.TextMuted
+import com.fooddash.app.ui.theme.Brown50
+import com.fooddash.app.ui.theme.Brown90
+import com.fooddash.app.ui.theme.Cream20
+import com.fooddash.app.ui.theme.Orange60
+import com.fooddash.app.viewmodel.AdminOrderViewModel
+import com.google.firebase.firestore.FirebaseFirestore
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminOrderManagementScreen(
+    viewModel: AdminOrderViewModel,
+    onTabSelected: (AdminTab) -> Unit
+) {
+    Scaffold(
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)
+            ) {
+                Text(
+                    text = "Orders Management",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextDark
+                )
+                Text(
+                    text = "Track and update customer order statuses",
+                    fontSize = 12.sp,
+                    color = TextMuted
+                )
+            }
+        },
+        bottomBar = { AdminBottomBar(current = AdminTab.ORDERS, onTabSelected = onTabSelected) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { padding ->
+        PullToRefreshBox(
+            isRefreshing = viewModel.isRefreshing,
+            onRefresh = { viewModel.refreshOrders() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Category Pills Filter Row
+                OrderCategoryFilterRow(
+                    categories = viewModel.tabs,
+                    selectedCategory = viewModel.selectedTab,
+                    onCategorySelected = { viewModel.selectedTab = it }
+                )
+
+                viewModel.successMessage?.let {
+                    Text(
+                        text = it,
+                        color = Color(0xFF2E7D32),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Content View
+                if (viewModel.isLoading && !viewModel.isRefreshing && viewModel.filteredOrders.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = PrimaryOrange)
+                    }
+                } else if (viewModel.filteredOrders.isEmpty()) {
+                    EmptyOrdersView()
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(viewModel.filteredOrders, key = { it.id }) { order ->
+                            ModernAdminOrderCard(
+                                order = order,
+                                onStatusChange = { newStatus ->
+                                    viewModel.updateStatus(order.id, newStatus)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ModernAdminOrderCard(
+    order: Order,
+    onStatusChange: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val statusOptions = listOf("Order Placed", "Preparing", "Ready For Pickup", "Completed")
+
+    // State with explicit type declaration to avoid compiler inference errors
+    var ratingData: Map<String, Any>? by remember { mutableStateOf(null) }
+
+    // Fetch rating/feedback from Firestore matching orderId
+    LaunchedEffect(order.id) {
+        FirebaseFirestore.getInstance().collection("ratings")
+            .whereEqualTo("orderId", order.id)
+            .get()
+            .addOnSuccessListener { querySnapshot ->
+                if (!querySnapshot.isEmpty) {
+                    ratingData = querySnapshot.documents.first().data
+                }
+            }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            // Header: Order ID & Total Price
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Cream20, shape = RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Fastfood,
+                            contentDescription = null,
+                            tint = Orange60,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        // FIXED: Consistent ID formatting matching user screens (#ORD-XXXXXX or full uppercase ID)
+                        val formattedId = if (order.id.startsWith("ORD-", ignoreCase = true)) {
+                            "#${order.id.uppercase()}"
+                        } else if (order.id.length >= 6) {
+                            "#ORD-${order.id.takeLast(6).uppercase()}"
+                        } else {
+                            "#${order.id.uppercase()}"
+                        }
+
+                        Text(
+                            text = formattedId,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = Brown90
+                        )
+                        val totalItemCount = order.displayItems.sumOf { it.quantity }.let { if (it == 0) order.displayItems.size else it }
+                        Text(
+                            text = "$totalItemCount item(s)",
+                            fontSize = 12.sp,
+                            color = Brown50
+                        )
+                    }
+                }
+
+                Text(
+                    text = "₱${order.total.toInt()}",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                    color = Orange60
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Cream20)
+            Spacer(Modifier.height(12.dp))
+
+            // Items List & Special Requests display
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                order.displayItems.forEach { item ->
+                    Column {
+                        Text(
+                            text = "${item.quantity}x ${item.name}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brown90
+                        )
+
+                        // Render Special Request Note under item
+                        if (item.specialRequest.isNotBlank()) {
+                            Text(
+                                text = "Note: ${item.specialRequest}",
+                                fontSize = 12.sp,
+                                color = Orange60,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Render overall Order-level Special Request if present
+            val overallNote = order.displaySpecialRequest
+            if (overallNote.isNotBlank() && order.displayItems.none { it.specialRequest == overallNote }) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFFFF3E0),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Note: $overallNote",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE65100),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // ── Customer Feedback & Ratings Section ──
+            val currentRating = ratingData
+            if (currentRating != null) {
+                val foodRatingVal = when (val fr = currentRating["foodRating"]) {
+                    is Number -> fr.toInt()
+                    is String -> fr.toIntOrNull() ?: 0
+                    else -> 0
+                }
+                val vendorRatingVal = when (val vr = currentRating["vendorRating"]) {
+                    is Number -> vr.toInt()
+                    is String -> vr.toIntOrNull() ?: 0
+                    else -> 0
+                }
+                val commentText = currentRating["comment"] as? String
+
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFF8E1),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Customer Feedback",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF8D6E63)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Food: $foodRatingVal / 5   |   Vendor: $vendorRatingVal / 5",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brown90
+                            )
+                        }
+                        if (!commentText.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "\"$commentText\"",
+                                fontSize = 12.sp,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                color = Brown90
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Status Row & Dropdown Menu
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Cream20
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(Orange60, shape = RoundedCornerShape(3.dp))
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = order.status,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Brown90
+                        )
+                    }
+                }
+
+                Box {
+                    Button(
+                        onClick = { expanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFF3E0))
+                    ) {
+                        Text(
+                            text = "Update Status ▼",
+                            fontSize = 12.sp,
+                            color = Orange60,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        statusOptions.forEach { statusOption ->
+                            DropdownMenuItem(
+                                text = { Text(statusOption, fontSize = 13.sp) },
+                                onClick = {
+                                    expanded = false
+                                    onStatusChange(statusOption)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -14,6 +14,7 @@ import com.fooddash.app.repository.MenuRepository
 import com.fooddash.app.repository.PendingCartRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -29,10 +30,18 @@ class AuthViewModel(
     private val repository = AuthRepository()
     private val pendingCartRepository = PendingCartRepository(application)
     private val menuRepository = MenuRepository()
+    private val functions = FirebaseFunctions.getInstance()
 
     var status by mutableStateOf(AuthStatus.IDLE)
     var errorMessage by mutableStateOf<String?>(null)
     var infoMessage by mutableStateOf<String?>(null)
+
+    var needsEmailVerification by mutableStateOf(false)
+    var pendingVerificationEmail by mutableStateOf<String?>(null)
+
+    // Always holds the signed-in user's registered full name
+    var currentUserName by mutableStateOf(repository.currentUser?.displayName.orEmpty())
+        private set
 
     // Observable list of pending admin requests for Main Admin
     val pendingAdminRequests = mutableStateListOf<UserProfile>()
@@ -40,7 +49,58 @@ class AuthViewModel(
     // Passcode set for 1st Admin authorization
     private val FIRST_ADMIN_PASSCODE = "FOODDASH2026"
 
-    fun login(email: String, password: String, onSuccess: () -> Unit) {
+    init {
+        refreshCurrentUserName()
+    }
+
+    private suspend fun isCurrentUserEmailVerified(): Boolean {
+        val user = FirebaseAuth.getInstance().currentUser ?: return false
+        return try {
+            user.reload().await()
+            FirebaseAuth.getInstance().currentUser?.isEmailVerified == true
+        } catch (_: Exception) {
+            user.isEmailVerified
+        }
+    }
+
+    fun refreshCurrentUserName() {
+        val user = repository.currentUser
+        if (user == null) {
+            currentUserName = ""
+            return
+        }
+
+        if (!user.displayName.isNullOrBlank() && user.displayName != "Customer" && user.displayName != "User") {
+            currentUserName = user.displayName!!.trim()
+        }
+
+        viewModelScope.launch {
+            try {
+                val profile = repository.getCurrentUserProfile()
+                val firestoreName = profile?.fullName?.trim()
+                if (!firestoreName.isNullOrBlank() && firestoreName != "Customer" && firestoreName != "User") {
+                    currentUserName = firestoreName
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    private suspend fun triggerCustomVerificationEmail(displayName: String) {
+        val payload = hashMapOf(
+            "displayName" to displayName.trim().ifBlank { "Foodie" }
+        )
+        functions
+            .getHttpsCallable("sendCustomVerificationEmail")
+            .call(payload)
+            .await()
+    }
+
+    fun login(
+        email: String,
+        password: String,
+        onNeedsEmailVerification: (() -> Unit)? = null,
+        onSuccess: () -> Unit
+    ) {
         if (email.isBlank() || password.isBlank()) {
             errorMessage = "Please fill in both email and password."
             return
@@ -50,6 +110,7 @@ class AuthViewModel(
             try {
                 val result = repository.login(email, password)
                 result.onSuccess {
+                    refreshCurrentUserName()
                     val uid = repository.currentUser?.uid ?: ""
                     val role = try { repository.getCurrentUserRole() } catch (e: Exception) { "Customer" }
                     val isApproved = try { repository.isUserApproved(uid) } catch (e: Exception) { true }
@@ -61,6 +122,20 @@ class AuthViewModel(
                         return@launch
                     }
 
+                    if (role != "Admin") {
+                        val verified = isCurrentUserEmailVerified()
+                        if (!verified) {
+                            needsEmailVerification = true
+                            pendingVerificationEmail = email.trim()
+                            status = AuthStatus.ERROR
+                            errorMessage = "Please verify your email (${email.trim()}) first. Check your inbox or spam folder."
+                            onNeedsEmailVerification?.invoke()
+                            return@launch
+                        }
+                    }
+
+                    needsEmailVerification = false
+                    pendingVerificationEmail = null
                     status = AuthStatus.SUCCESS
                     errorMessage = null
                     onSuccess()
@@ -75,7 +150,12 @@ class AuthViewModel(
         }
     }
 
-    fun loginWithRole(email: String, password: String, onSuccess: (isAdmin: Boolean) -> Unit) {
+    fun loginWithRole(
+        email: String,
+        password: String,
+        onNeedsEmailVerification: (() -> Unit)? = null,
+        onSuccess: (isAdmin: Boolean) -> Unit
+    ) {
         if (email.isBlank() || password.isBlank()) {
             errorMessage = "Please fill in both email and password."
             return
@@ -85,6 +165,7 @@ class AuthViewModel(
             try {
                 val result = repository.login(email, password)
                 result.onSuccess {
+                    refreshCurrentUserName()
                     val uid = repository.currentUser?.uid ?: ""
                     val role = try { repository.getCurrentUserRole() } catch (e: Exception) { "Customer" }
                     val isApproved = try { repository.isUserApproved(uid) } catch (e: Exception) { true }
@@ -96,6 +177,20 @@ class AuthViewModel(
                         return@launch
                     }
 
+                    if (role != "Admin") {
+                        val verified = isCurrentUserEmailVerified()
+                        if (!verified) {
+                            needsEmailVerification = true
+                            pendingVerificationEmail = email.trim()
+                            status = AuthStatus.ERROR
+                            errorMessage = "Please verify your email (${email.trim()}) first. Check your inbox or spam folder."
+                            onNeedsEmailVerification?.invoke()
+                            return@launch
+                        }
+                    }
+
+                    needsEmailVerification = false
+                    pendingVerificationEmail = null
                     status = AuthStatus.SUCCESS
                     errorMessage = null
                     onSuccess(role == "Admin")
@@ -118,7 +213,8 @@ class AuthViewModel(
         adminPasscode: String? = null,
         onSuccess: () -> Unit
     ) {
-        if (fullName.isBlank() || email.isBlank() || password.length < 6) {
+        val cleanName = fullName.trim()
+        if (cleanName.isBlank() || email.isBlank() || password.length < 6) {
             errorMessage = "Please complete all fields. Password must be at least 6 characters."
             return
         }
@@ -137,12 +233,31 @@ class AuthViewModel(
         status = AuthStatus.LOADING
         viewModelScope.launch {
             try {
-                val result = repository.register(fullName, email, password, role)
+                val result = repository.register(
+                    fullName = cleanName,
+                    email = email.trim(),
+                    password = password,
+                    role = role,
+                    passcode = adminPasscode
+                )
                 result.onSuccess {
+                    currentUserName = cleanName
                     status = AuthStatus.SUCCESS
                     errorMessage = null
                     if (role == "Admin") {
+                        needsEmailVerification = false
+                        pendingVerificationEmail = null
                         infoMessage = "Admin registration submitted! Waiting for Main Admin approval."
+                    } else {
+                        needsEmailVerification = true
+                        pendingVerificationEmail = email.trim()
+                        try {
+                            triggerCustomVerificationEmail(cleanName)
+                            infoMessage = "Verification link sent to ${email.trim()}. Please check your inbox or spam folder."
+                        } catch (mailError: Exception) {
+                            Log.e(TAG, "Failed to send custom verification email: ${mailError.message}", mailError)
+                            infoMessage = "Account created for ${email.trim()}, but sending the email took longer than expected. Tap Resend if needed."
+                        }
                     }
                     onSuccess()
                 }.onFailure {
@@ -240,9 +355,13 @@ class AuthViewModel(
     fun resendVerification() {
         viewModelScope.launch {
             try {
-                repository.resendVerificationEmail()
-                infoMessage = "Verification email resent."
-            } catch (_: Exception) {}
+                val displayName = currentDisplayName()
+                triggerCustomVerificationEmail(displayName)
+                errorMessage = null
+                infoMessage = "Verification email resent to ${pendingVerificationEmail ?: repository.currentUser?.email ?: "your inbox"}."
+            } catch (e: Exception) {
+                errorMessage = e.localizedMessage ?: "Could not resend verification email."
+            }
         }
     }
 
@@ -250,7 +369,7 @@ class AuthViewModel(
         status = AuthStatus.LOADING
         viewModelScope.launch {
             try {
-                val verified = repository.isEmailVerified()
+                val verified = isCurrentUserEmailVerified()
                 val uid = repository.currentUser?.uid ?: ""
                 val role = try { repository.getCurrentUserRole() } catch (e: Exception) { "Customer" }
                 val isApproved = try { repository.isUserApproved(uid) } catch (e: Exception) { true }
@@ -258,8 +377,13 @@ class AuthViewModel(
                 status = AuthStatus.IDLE
 
                 if (verified || (role == "Admin" && isApproved)) {
+                    needsEmailVerification = false
+                    pendingVerificationEmail = null
+                    errorMessage = null
+                    refreshCurrentUserName()
                     onVerified(role == "Admin")
                 } else {
+                    errorMessage = "Email not verified yet. Tap the link in your email first, then try again."
                     onNotYet()
                 }
             } catch (e: Exception) {
@@ -270,8 +394,13 @@ class AuthViewModel(
     }
 
     fun currentDisplayName(): String {
+        if (currentUserName.isNotBlank() && currentUserName != "Customer" && currentUserName != "User") return currentUserName
         val user = repository.currentUser
-        return user?.email?.substringBefore("@") ?: "Customer"
+        val name = user?.displayName?.trim()
+        if (!name.isNullOrBlank() && name != "Customer" && name != "User") return name
+        val emailPrefix = user?.email?.substringBefore("@")
+        if (!emailPrefix.isNullOrBlank() && emailPrefix != "Customer" && emailPrefix != "User") return emailPrefix
+        return "Student"
     }
 
     fun fetchPendingRequests() {
@@ -313,10 +442,28 @@ class AuthViewModel(
         status = AuthStatus.IDLE
         errorMessage = null
         infoMessage = null
+        needsEmailVerification = false
+        pendingVerificationEmail = null
+        currentUserName = ""
         pendingAdminRequests.clear()
     }
 
-    fun logout() {
+    /**
+     * Call this from the nav graph logout handler.
+     * [cartViewModel] is passed in so we avoid a circular ViewModel dependency.
+     *
+     * Order matters:
+     *   1. clearOnLogout() wipes the cart from prefs BEFORE signOut() fires,
+     *      so the authStateListener in CartViewModel sees uid=null with an
+     *      already-clean prefs — no stale items survive.
+     *   2. repository.logout() calls FirebaseAuth.signOut().
+     *   3. clearState() resets auth UI state.
+     */
+    fun logout(cartViewModel: CartViewModel? = null) {
+        cartViewModel?.clearOnLogout()
+        viewModelScope.launch {
+            try { pendingCartRepository.clear() } catch (_: Exception) {}
+        }
         try {
             repository.logout()
         } catch (_: Exception) {}

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fastfood
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -43,11 +44,24 @@ private val MutedTextGray = Color(0xFF6B6B6B)
 private val CardBorderNeutral = Color(0xFFECE6E0)
 private val SoftCreamBadge = Color(0xFFFFF3E0)
 
+private fun normalizeStatus(raw: String): String =
+    raw.trim().lowercase(Locale.ROOT).replace("_", " ")
+
+private fun isCompletedStatus(normalized: String): Boolean =
+    normalized == "completed" || normalized == "delivered"
+
+private fun isCancelledStatus(normalized: String): Boolean =
+    normalized == "cancelled" || normalized == "canceled" || normalized == "rejected"
+
+private fun isActiveStatus(normalized: String): Boolean =
+    !isCompletedStatus(normalized) && !isCancelledStatus(normalized)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrdersScreen(
     ordersViewModel: OrdersViewModel,
     menuItems: List<MenuItem> = emptyList(),
+    cartBadgeCount: Int = 0,
     onTrackOrder: (String) -> Unit,
     onOrderAgain: (Order) -> Unit,
     onLeaveReview: (Order) -> Unit,
@@ -57,17 +71,14 @@ fun OrdersScreen(
     val tabs = listOf("Active", "Completed")
     val ordersList = ordersViewModel.orders
 
+    LaunchedEffect(Unit) {
+        ordersViewModel.reloadOrders()
+    }
+
     val filteredOrders = remember(ordersList, selectedTab) {
         when (selectedTab) {
-            0 -> ordersList.filter {
-                val s = it.status.lowercase(Locale.ROOT)
-                s == "placed" || s == "order placed" || s == "preparing" ||
-                        s == "in_progress" || s == "ready" || s == "ready_for_pickup"
-            }
-            else -> ordersList.filter {
-                val s = it.status.lowercase(Locale.ROOT)
-                s == "completed" || s == "delivered"
-            }
+            0 -> ordersList.filter { isActiveStatus(normalizeStatus(it.status)) }
+            else -> ordersList.filter { isCompletedStatus(normalizeStatus(it.status)) }
         }
     }
 
@@ -76,7 +87,7 @@ fun OrdersScreen(
         bottomBar = {
             FoodDashBottomBar(
                 current = BottomTab.ORDERS,
-                cartBadgeCount = 0,
+                cartBadgeCount = cartBadgeCount,
                 onTabSelected = onTabSelected
             )
         }
@@ -147,6 +158,11 @@ fun OrdersScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         when {
+                            ordersViewModel.isLoading && ordersList.isEmpty() && !ordersViewModel.isRefreshing -> {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = AccentOrangeRed)
+                                }
+                            }
                             filteredOrders.isEmpty() && !ordersViewModel.isLoading && !ordersViewModel.isRefreshing -> {
                                 Box(
                                     modifier = Modifier
@@ -181,12 +197,22 @@ fun OrdersScreen(
                                             color = MutedTextGray,
                                             textAlign = TextAlign.Center
                                         )
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        OutlinedButton(
+                                            onClick = { ordersViewModel.refreshOrders() },
+                                            shape = RoundedCornerShape(50.dp),
+                                            border = BorderStroke(1.dp, AccentOrangeRed),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentOrangeRed)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Refresh Orders", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
-                                }
-                            }
-                            ordersViewModel.isLoading && ordersList.isEmpty() && !ordersViewModel.isRefreshing -> {
-                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = AccentOrangeRed)
                                 }
                             }
                             else -> {
@@ -198,8 +224,8 @@ fun OrdersScreen(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     items(filteredOrders, key = { it.id }) { order ->
-                                        val isCompleted = order.status.lowercase(Locale.ROOT)
-                                            .let { it == "completed" || it == "delivered" }
+                                        val normalized = normalizeStatus(order.status)
+                                        val isCompleted = isCompletedStatus(normalized)
                                         val firstItemName = order.displayItems.firstOrNull()?.name.orEmpty()
                                         val matchedImageUrl = remember(firstItemName, menuItems) {
                                             menuItems.firstOrNull {
@@ -347,12 +373,18 @@ private fun OrderItemCard(
                         )
                     }
                 } else {
-                    val (statusBg, statusTextColor, statusLabel) = when (order.status.lowercase(Locale.ROOT)) {
-                        "preparing", "in_progress" -> Triple(Color(0xFFE3F2FD), Color(0xFF1565C0), "Preparing")
-                        "ready", "ready_for_pickup" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), "Ready for Pickup")
-                        "placed", "order placed"   -> Triple(SoftCreamBadge, AccentOrangeRed, "Order Placed")
-                        else -> Triple(Color(0xFFEEEEEE), MutedTextGray,
-                            order.status.replace("_", " ").replaceFirstChar { it.titlecase(Locale.ROOT) })
+                    val normalized = normalizeStatus(order.status)
+                    val (statusBg, statusTextColor, statusLabel) = when (normalized) {
+                        "preparing", "in progress" -> Triple(Color(0xFFE3F2FD), Color(0xFF1565C0), "Preparing")
+                        "ready", "ready for pickup", "ready for pick up" ->
+                            Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), "Ready for Pickup")
+                        "placed", "order placed", "pending" ->
+                            Triple(SoftCreamBadge, AccentOrangeRed, "Order Placed")
+                        else -> Triple(
+                            Color(0xFFEEEEEE),
+                            MutedTextGray,
+                            normalized.replaceFirstChar { it.titlecase(Locale.ROOT) }
+                        )
                     }
                     Surface(shape = RoundedCornerShape(50.dp), color = statusBg) {
                         Text(
@@ -406,7 +438,7 @@ private fun OrderItemCard(
                                 .fillMaxWidth()
                                 .height(34.dp)
                         ) {
-                            Text("Track Driver", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text("Track Order", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         }
                     }
                 }

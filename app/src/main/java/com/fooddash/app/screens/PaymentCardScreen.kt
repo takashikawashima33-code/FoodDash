@@ -1,7 +1,5 @@
 package com.fooddash.app.screens
 
-import android.app.Activity
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,7 +32,6 @@ import com.fooddash.app.model.PaymentMethod
 import com.fooddash.app.repository.PaymentRepository
 import com.fooddash.app.ui.theme.*
 import com.fooddash.app.viewmodel.PaymentViewModel
-import kotlinx.coroutines.launch
 
 private val HeaderYellow = Color(0xFFF5CB58)
 private val AccentOrangeRed = Color(0xFFE95322)
@@ -44,6 +40,22 @@ private val SheetOffWhite = Color(0xFFF8F8F8)
 private val MutedTextGray = Color(0xFF6B6B6B)
 private val CardBorderNeutral = Color(0xFFECE6E0)
 private val SoftCreamBadge = Color(0xFFFFF3E0)
+
+private fun sanitizeCardSubscriberNumber(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    val withoutPrefix = when {
+        digits.startsWith("639") && digits.length >= 12 -> digits.drop(2)
+        digits.startsWith("09") -> digits.drop(1)
+        else -> digits
+    }
+    val noLeadingZero = withoutPrefix.dropWhile { it == '0' }
+    val startsWithNine = if (noLeadingZero.isNotEmpty() && noLeadingZero.first() != '9') {
+        noLeadingZero.dropWhile { it != '9' }
+    } else {
+        noLeadingZero
+    }
+    return startsWithNine.take(10)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,12 +67,8 @@ fun PaymentCardScreen(
     onBack: () -> Unit,
     onProceedToOtp: (String, String) -> Unit
 ) {
-    val context = LocalContext.current
-    val activity = context as? Activity
     val cardFields by viewModel.cardFields.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
-    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showTooltip by remember { mutableStateOf(false) }
 
@@ -68,7 +76,13 @@ fun PaymentCardScreen(
     var cardNumberInput by remember { mutableStateOf(TextFieldValue(cardFields.cardNumber)) }
     var expiryInput by remember { mutableStateOf(TextFieldValue(cardFields.expiry)) }
     var cvvInput by remember { mutableStateOf(TextFieldValue(cardFields.cvv)) }
-    var mobileInput by remember { mutableStateOf(TextFieldValue(cardFields.mobileNumber)) }
+    var mobileInput by remember {
+        mutableStateOf(TextFieldValue(sanitizeCardSubscriberNumber(cardFields.mobileNumber)))
+    }
+
+    val normalizedMobile = sanitizeCardSubscriberNumber(mobileInput.text)
+    val isMobileValid = normalizedMobile.length == 10 && normalizedMobile.startsWith("9")
+    val isFormReady = cardFields.isValid && isMobileValid
 
     // Automatically cache totals and cart items so PaymentRepository can decrement inventory correctly
     LaunchedEffect(Unit) {
@@ -81,10 +95,12 @@ fun PaymentCardScreen(
                     "id" to it.menuItem.id,
                     "itemId" to it.menuItem.id,
                     "name" to it.menuItem.name,
-                    "price" to it.menuItem.price,
+                    "price" to it.unitPrice,
                     "quantity" to it.quantity,
                     "lineTotal" to it.lineTotal,
-                    "specialRequest" to (it.specialRequest ?: "")
+                    "specialRequest" to it.specialRequest,
+                    "addOnLabel" to it.addOnLabel,
+                    "addOnPrice" to it.addOnPrice
                 )
             }
         }
@@ -123,24 +139,15 @@ fun PaymentCardScreen(
                 ) {
                     Button(
                         onClick = {
-                            if (activity != null) {
-                                viewModel.selectMethod(PaymentMethod.CARD)
-                                viewModel.sendOtp(
-                                    activity = activity,
-                                    onCodeSent = {
-                                        val masked = "•••• •••• •••• " + cardFields.cardNumber.takeLast(4)
-                                        onProceedToOtp(masked, cardFields.mobileNumber)
-                                    },
-                                    onAutoVerified = {
-                                        Toast.makeText(context, "Phone auto-verified!", Toast.LENGTH_SHORT).show()
-                                    },
-                                    onError = { err ->
-                                        coroutineScope.launch { snackbarHostState.showSnackbar(err) }
-                                    }
-                                )
-                            }
+                            val fullE164Phone = "+63$normalizedMobile"
+                            val last4 = cardFields.cardNumber.filter { it.isDigit() }.takeLast(4)
+                            val masked = "•••• •••• •••• $last4"
+                            viewModel.selectMethod(PaymentMethod.CARD)
+                            viewModel.updateCardField(mobileNumber = normalizedMobile)
+                            viewModel.clearOtp()
+                            onProceedToOtp(masked, fullE164Phone)
                         },
-                        enabled = cardFields.isValid && !isLoading,
+                        enabled = isFormReady,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
@@ -150,20 +157,12 @@ fun PaymentCardScreen(
                             disabledContainerColor = AccentOrangeRed.copy(alpha = 0.35f)
                         )
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.5.dp
-                            )
-                        } else {
-                            Text(
-                                text = "Send OTP",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        Text(
+                            text = "Send OTP",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -436,15 +435,24 @@ fun PaymentCardScreen(
                                 OutlinedTextField(
                                     value = mobileInput,
                                     onValueChange = { newValue ->
-                                        val digitsOnly = newValue.text.filter { it.isDigit() }.take(11)
+                                        val sanitized = sanitizeCardSubscriberNumber(newValue.text)
                                         mobileInput = TextFieldValue(
-                                            text = digitsOnly,
-                                            selection = TextRange(digitsOnly.length)
+                                            text = sanitized,
+                                            selection = TextRange(sanitized.length)
                                         )
-                                        viewModel.updateCardField(mobileNumber = digitsOnly)
+                                        viewModel.updateCardField(mobileNumber = sanitized)
                                     },
                                     label = { Text("Mobile Number for OTP") },
-                                    placeholder = { Text("09999999999", color = MutedTextGray) },
+                                    placeholder = { Text("9XX XXX XXXX", color = MutedTextGray) },
+                                    leadingIcon = {
+                                        Text(
+                                            text = "+63",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AccentOrangeRed,
+                                            modifier = Modifier.padding(start = 6.dp)
+                                        )
+                                    },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                     modifier = Modifier.fillMaxWidth(),
@@ -453,9 +461,14 @@ fun PaymentCardScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "We will send a verification code to this number",
+                                    text = if (isMobileValid) {
+                                        "Will verify: +63$normalizedMobile"
+                                    } else {
+                                        "Enter 10 digits starting with 9 (no leading 0)"
+                                    },
                                     fontSize = 11.sp,
-                                    color = MutedTextGray
+                                    color = if (isMobileValid) AccentOrangeRed else MutedTextGray,
+                                    fontWeight = if (isMobileValid) FontWeight.Medium else FontWeight.Normal
                                 )
                                 if (cardFields.mobileNumberError != null) {
                                     Spacer(modifier = Modifier.height(4.dp))

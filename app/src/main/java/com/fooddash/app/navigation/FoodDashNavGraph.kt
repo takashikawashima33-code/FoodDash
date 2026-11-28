@@ -9,11 +9,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -88,7 +94,10 @@ import com.fooddash.app.viewmodel.SettingsViewModel
 import com.fooddash.app.viewmodel.SuggestionViewModel
 import com.fooddash.app.viewmodel.UserDetailViewModel
 import com.fooddash.app.viewmodel.UsersViewModel
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
 object PaymentRoutes {
@@ -113,19 +122,29 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
     val application = context.applicationContext as Application
     val activity = context as? Activity
     val coroutineScope = rememberCoroutineScope()
+
+    val androidVmFactory = ViewModelProvider.AndroidViewModelFactory(application)
+    val cartViewModel: CartViewModel = viewModel(factory = androidVmFactory)
+    val ordersViewModel: OrdersViewModel = viewModel()
+    val menuViewModel: MenuViewModel = viewModel()
     val paymentViewModel: PaymentViewModel = viewModel()
+    val settingsViewModel: SettingsViewModel = viewModel(factory = androidVmFactory)
 
     fun navigateToTab(tab: BottomTab) {
         val dest = when (tab) {
             BottomTab.HOME    -> Routes.HOME
-            BottomTab.ORDERS  -> Routes.ORDERS
+            BottomTab.ORDERS  -> {
+                ordersViewModel.reloadOrders()
+                Routes.ORDERS
+            }
             BottomTab.CART    -> Routes.CART
             BottomTab.PROFILE -> Routes.DASHBOARD
         }
+        if (navController.currentDestination?.route == dest) return
+
         navController.navigate(dest) {
-            popUpTo(Routes.HOME) {
+            popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
-                inclusive = false
             }
             launchSingleTop = true
             restoreState = true
@@ -140,8 +159,12 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             AdminTab.INVENTORY -> Routes.ADMIN_INVENTORY
             AdminTab.MORE      -> Routes.ADMIN_MORE
         }
+        if (navController.currentDestination?.route == dest) return
+
         navController.navigate(dest) {
-            popUpTo(Routes.ADMIN_DASHBOARD) { saveState = true }
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
             launchSingleTop = true
             restoreState = true
         }
@@ -150,23 +173,64 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
     NavHost(navController = navController, startDestination = Routes.SPLASH) {
 
         composable(Routes.SPLASH) {
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
+            var authCheckDone by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                val firebaseUser = FirebaseAuth.getInstance().currentUser
+                if (firebaseUser != null) {
+                    try {
+                        firebaseUser.reload().await()
+                    } catch (_: Exception) {
+                    }
+                    authViewModel.needsEmailVerification = false
+                    authViewModel.pendingVerificationEmail = null
+                    authViewModel.refreshCurrentUserName()
+                    settingsViewModel.loadUserProfile()
+                    ordersViewModel.reloadOrders()
+                    cartViewModel.loadUserCart()
+                }
+                authCheckDone = true
+            }
+
             SplashScreen(
                 onNavigateToLanding = {
-                    navController.navigate(Routes.LANDING) {
-                        popUpTo(Routes.SPLASH) { inclusive = true }
-                        launchSingleTop = true
+                    coroutineScope.launch {
+                        while (!authCheckDone) {
+                            delay(50L)
+                        }
+                        navController.navigate(Routes.LANDING) {
+                            popUpTo(Routes.SPLASH) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 },
                 onNavigateToHome = {
-                    navController.navigate(Routes.HOME) {
-                        popUpTo(Routes.SPLASH) { inclusive = true }
-                        launchSingleTop = true
+                    coroutineScope.launch {
+                        while (!authCheckDone) {
+                            delay(50L)
+                        }
+                        authViewModel.refreshCurrentUserName()
+                        settingsViewModel.loadUserProfile()
+                        ordersViewModel.reloadOrders()
+                        cartViewModel.loadUserCart()
+                        navController.navigate(Routes.HOME) {
+                            popUpTo(Routes.SPLASH) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 },
                 onNavigateToAdmin = {
-                    navController.navigate(Routes.ADMIN_DASHBOARD) {
-                        popUpTo(Routes.SPLASH) { inclusive = true }
-                        launchSingleTop = true
+                    coroutineScope.launch {
+                        while (!authCheckDone) {
+                            delay(50L)
+                        }
+                        authViewModel.refreshCurrentUserName()
+                        settingsViewModel.loadUserProfile()
+                        navController.navigate(Routes.ADMIN_DASHBOARD) {
+                            popUpTo(Routes.SPLASH) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 }
             )
@@ -222,17 +286,27 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.LOGIN) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             LoginScreen(
                 viewModel = authViewModel,
                 onLoginSuccess = { isAdmin ->
                     if (isAdmin) {
+                        settingsViewModel.loadUserProfile()
                         navController.navigate(Routes.ADMIN_DASHBOARD) {
                             popUpTo(Routes.LOGIN) { inclusive = true }
                         }
                     } else {
+                        val user = FirebaseAuth.getInstance().currentUser
+                        if (user != null && !user.isEmailVerified) {
+                            navController.navigate(Routes.OTP_VERIFICATION) {
+                                launchSingleTop = true
+                            }
+                            return@LoginScreen
+                        }
+                        authViewModel.refreshCurrentUserName()
+                        settingsViewModel.loadUserProfile()
+                        cartViewModel.loadUserCart()
+                        ordersViewModel.reloadOrders()
                         coroutineScope.launch {
                             authViewModel.handlePostAuthRouting { dest, message ->
                                 if (!message.isNullOrBlank()) {
@@ -255,22 +329,21 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.REGISTER) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             RegisterScreen(
                 viewModel = authViewModel,
                 onRegisterSuccess = {
-                    navController.navigate(Routes.OTP_VERIFICATION) { launchSingleTop = true }
+                    navController.navigate(Routes.OTP_VERIFICATION) {
+                        popUpTo(Routes.REGISTER) { inclusive = true }
+                        launchSingleTop = true
+                    }
                 },
                 onNavigateToLogin = { navController.popBackStack() }
             )
         }
 
         composable(Routes.FORGOT_PASSWORD) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             ForgotPasswordScreen(
                 viewModel = authViewModel,
                 onBackToLogin = { navController.popBackStack() }
@@ -278,39 +351,48 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.OTP_VERIFICATION) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             OtpVerificationScreen(
                 viewModel = authViewModel,
                 onVerified = { isAdmin ->
                     if (isAdmin) {
+                        settingsViewModel.loadUserProfile()
                         navController.navigate(Routes.ADMIN_DASHBOARD) {
-                            popUpTo(Routes.SPLASH) { inclusive = true }
+                            popUpTo(0) { inclusive = true }
                         }
                     } else {
+                        authViewModel.refreshCurrentUserName()
+                        settingsViewModel.loadUserProfile()
+                        cartViewModel.loadUserCart()
+                        ordersViewModel.reloadOrders()
                         coroutineScope.launch {
                             authViewModel.handlePostAuthRouting { dest, message ->
                                 if (!message.isNullOrBlank()) {
                                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                 }
                                 navController.navigate(dest) {
-                                    popUpTo(Routes.SPLASH) { inclusive = true }
+                                    popUpTo(0) { inclusive = true }
                                 }
                             }
                         }
+                    }
+                },
+                onBackToLogin = {
+                    cartViewModel.clearOnLogout()
+                    settingsViewModel.clearProfileState()
+                    authViewModel.logout()
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(0) { inclusive = true }
                     }
                 }
             )
         }
 
         composable(Routes.HOME) {
-            val menuViewModel: MenuViewModel = viewModel()
-            val cartViewModel: CartViewModel = viewModel()
             HomeScreen(
                 menuViewModel = menuViewModel,
                 cartViewModel = cartViewModel,
-                onCategorySelected = { /* no navigation — handled inside HomeScreen */ },
+                onCategorySelected = { /* categories removed */ },
                 onItemClick = { item -> navController.navigate(Routes.foodDetails(item.id)) },
                 onTabSelected = { tab -> navigateToTab(tab) },
                 onNotificationsClick = { navController.navigate(Routes.NOTIFICATIONS) },
@@ -319,8 +401,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.MENU_LIST) {
-            val menuViewModel: MenuViewModel = viewModel()
-            val cartViewModel: CartViewModel = viewModel()
             MenuListScreen(
                 menuViewModel = menuViewModel,
                 cartViewModel = cartViewModel,
@@ -335,8 +415,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             arguments = listOf(navArgument("itemId") { type = NavType.StringType })
         ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getString("itemId")
-            val menuViewModel: MenuViewModel = viewModel()
-            val cartViewModel: CartViewModel = viewModel()
             val favoritesViewModel: FavoritesViewModel = viewModel()
             val item = menuViewModel.allItems.find { it.id == itemId }
             when {
@@ -367,7 +445,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.CART) {
-            val cartViewModel: CartViewModel = viewModel()
             CartScreen(
                 cartViewModel = cartViewModel,
                 onBack = { navController.popBackStack() },
@@ -380,7 +457,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.CHECKOUT) {
-            val cartViewModel: CartViewModel = viewModel()
             val checkoutViewModel: CheckoutViewModel = viewModel()
             CheckoutScreen(
                 cartViewModel = cartViewModel,
@@ -467,16 +543,18 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             val orderTotal = backStackEntry.arguments?.getString("orderTotal") ?: "₱0"
             val orderId = backStackEntry.arguments?.getString("orderId") ?: ""
             val numericTotal = orderTotal.filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: 0.0
-            val cartViewModel: CartViewModel = viewModel()
             PaymentOtpScreen(
                 phoneNumber = phone,
                 orderId = orderId,
                 paymentMethodName = "gcash",
                 totalAmount = numericTotal,
                 cartViewModel = cartViewModel,
+                ordersViewModel = ordersViewModel,
                 viewModel = paymentViewModel,
                 onBack = { navController.popBackStack() },
                 onPaymentSuccess = { createdOrderId ->
+                    cartViewModel.clearCart()
+                    ordersViewModel.reloadOrders()
                     navController.navigate(
                         PaymentRoutes.success(createdOrderId, orderTotal, "GCash", "15 mins")
                     ) { popUpTo(Routes.CART) { inclusive = true } }
@@ -498,7 +576,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             val orderTotal = backStackEntry.arguments?.getString("orderTotal") ?: "₱0"
             val orderId = backStackEntry.arguments?.getString("orderId") ?: ""
             val numericTotal = orderTotal.filter { it.isDigit() || it == '.' }.toDoubleOrNull() ?: 0.0
-            val cartViewModel: CartViewModel = viewModel()
             PaymentOtpScreen(
                 phoneNumber = phone,
                 orderId = orderId,
@@ -506,9 +583,12 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 maskedCard = maskedCard,
                 totalAmount = numericTotal,
                 cartViewModel = cartViewModel,
+                ordersViewModel = ordersViewModel,
                 viewModel = paymentViewModel,
                 onBack = { navController.popBackStack() },
                 onPaymentSuccess = { createdOrderId ->
+                    cartViewModel.clearCart()
+                    ordersViewModel.reloadOrders()
                     val last4 = maskedCard.takeLast(4)
                     navController.navigate(
                         PaymentRoutes.success(createdOrderId, orderTotal, "Card ending in $last4", "15 mins")
@@ -536,11 +616,13 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 paymentMethodDesc = method,
                 estimatedPickup = pickup,
                 onTrackOrderClick = {
+                    ordersViewModel.reloadOrders()
                     navController.navigate(Routes.orderTracking(orderId)) {
                         popUpTo(0) { inclusive = true }
                     }
                 },
                 onHomeClick = {
+                    ordersViewModel.reloadOrders()
                     navController.navigate(Routes.HOME) {
                         popUpTo(0) { inclusive = true }
                     }
@@ -556,11 +638,15 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             OrderPlacedScreen(
                 orderId = orderId,
                 onBackToHome = {
+                    ordersViewModel.reloadOrders()
                     navController.navigate(Routes.HOME) {
                         popUpTo(Routes.HOME) { inclusive = true }
                     }
                 },
-                onTrackOrder = { navController.navigate(Routes.orderTracking(orderId)) }
+                onTrackOrder = {
+                    ordersViewModel.reloadOrders()
+                    navController.navigate(Routes.orderTracking(orderId))
+                }
             )
         }
 
@@ -574,6 +660,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 orderId = orderId,
                 viewModel = orderTrackingViewModel,
                 onBack = {
+                    ordersViewModel.reloadOrders()
                     navController.navigate(Routes.HOME) {
                         popUpTo(Routes.HOME) { inclusive = true }
                     }
@@ -583,8 +670,9 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.ORDERS) {
-            val ordersViewModel: OrdersViewModel = viewModel()
-            val menuViewModel: MenuViewModel = viewModel()
+            LaunchedEffect(Unit) {
+                ordersViewModel.reloadOrders()
+            }
             OrdersScreen(
                 ordersViewModel = ordersViewModel,
                 menuItems = menuViewModel.allItems,
@@ -608,6 +696,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 ratingViewModel = ratingViewModel,
                 onBack = { navController.popBackStack() },
                 onSubmitted = {
+                    ordersViewModel.reloadOrders()
                     navController.navigate(Routes.HOME) {
                         popUpTo(Routes.HOME) { inclusive = true }
                     }
@@ -617,7 +706,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
 
         composable(Routes.NOTIFICATIONS) {
             val notificationsViewModel: NotificationsViewModel = viewModel()
-            val cartViewModel: CartViewModel = viewModel()
             NotificationsScreen(
                 viewModel = notificationsViewModel,
                 cartViewModel = cartViewModel,
@@ -640,14 +728,16 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.DASHBOARD) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
-            val cartViewModel: CartViewModel = viewModel()
-            val ordersViewModel: OrdersViewModel = viewModel()
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
+            LaunchedEffect(Unit) {
+                authViewModel.refreshCurrentUserName()
+                settingsViewModel.loadUserProfile()
+                ordersViewModel.reloadOrders()
+            }
             val doLogout = {
+                cartViewModel.clearOnLogout()
+                settingsViewModel.clearProfileState()
                 authViewModel.logout()
-                cartViewModel.clearCart()
                 navController.navigate(Routes.LOGIN) {
                     popUpTo(0) { inclusive = true }
                 }
@@ -657,6 +747,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 userRole = "Student",
                 cartViewModel = cartViewModel,
                 ordersViewModel = ordersViewModel,
+                settingsViewModel = settingsViewModel,
                 onMyOrdersClick = { navController.navigate(Routes.ORDERS) },
                 onFavoritesClick = { navController.navigate(Routes.FAVORITES) },
                 onCartClick = { navController.navigate(Routes.CART) },
@@ -669,7 +760,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.FAVORITES) {
-            val menuViewModel: MenuViewModel = viewModel()
             val favoritesViewModel: FavoritesViewModel = viewModel()
             FavoritesScreen(
                 menuViewModel = menuViewModel,
@@ -680,14 +770,11 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.SETTINGS) {
-            val settingsViewModel: SettingsViewModel = viewModel()
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
-            val cartViewModel: CartViewModel = viewModel()
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             val doLogout = {
+                cartViewModel.clearOnLogout()
+                settingsViewModel.clearProfileState()
                 authViewModel.logout()
-                cartViewModel.clearCart()
                 navController.navigate(Routes.LOGIN) {
                     popUpTo(0) { inclusive = true }
                 }
@@ -708,7 +795,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.EDIT_PROFILE) {
-            val settingsViewModel: SettingsViewModel = viewModel()
             EditProfileScreen(
                 viewModel = settingsViewModel,
                 onBack = { navController.popBackStack() },
@@ -717,7 +803,6 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.CHANGE_PASSWORD) {
-            val settingsViewModel: SettingsViewModel = viewModel()
             ChangePasswordScreen(
                 viewModel = settingsViewModel,
                 onBack = { navController.popBackStack() }
@@ -732,9 +817,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
 
         composable(Routes.ADMIN_DASHBOARD) {
             val adminDashboardViewModel: AdminDashboardViewModel = viewModel()
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             AdminDashboardScreen(
                 viewModel = adminDashboardViewModel,
                 authViewModel = authViewModel,
@@ -744,9 +827,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.ADMIN_APPROVALS) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             AdminApprovalsScreen(
                 authViewModel = authViewModel,
                 onBack = { navController.popBackStack() }
@@ -778,7 +859,7 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         composable(
             route = "admin_orders?filter={filter}",
             arguments = listOf(navArgument("filter") { defaultValue = "This Week" })
-        ) { backStackEntry ->
+        ) { _ ->
             val adminOrderViewModel: AdminOrderViewModel = viewModel()
             AdminOrderManagementScreen(
                 viewModel = adminOrderViewModel,
@@ -787,13 +868,11 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.ADMIN_MORE) {
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
-            val cartViewModel: CartViewModel = viewModel()
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             val doLogout = {
+                cartViewModel.clearOnLogout()
+                settingsViewModel.clearProfileState()
                 authViewModel.logout()
-                cartViewModel.clearCart()
                 navController.navigate(Routes.LOGIN) {
                     popUpTo(0) { inclusive = true }
                 }
@@ -807,14 +886,11 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
         }
 
         composable(Routes.ADMIN_SETTINGS) {
-            val settingsViewModel: SettingsViewModel = viewModel()
-            val authViewModel: AuthViewModel = viewModel(
-                factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
-            )
-            val cartViewModel: CartViewModel = viewModel()
+            val authViewModel: AuthViewModel = viewModel(factory = androidVmFactory)
             val doLogout = {
+                cartViewModel.clearOnLogout()
+                settingsViewModel.clearProfileState()
                 authViewModel.logout()
-                cartViewModel.clearCart()
                 navController.navigate(Routes.LOGIN) {
                     popUpTo(0) { inclusive = true }
                 }

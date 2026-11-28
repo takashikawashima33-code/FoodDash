@@ -66,10 +66,10 @@ data class Order(
     var paymentStatus: String = "Pending",
 
     @get:PropertyName("orderStatus") @set:PropertyName("orderStatus")
-    var status: String = "Order Placed",
+    var orderStatus: String = "",
 
     @get:PropertyName("status") @set:PropertyName("status")
-    var secondaryStatus: String = "",
+    var status: String = "Order Placed",
 
     // Document-level special request field
     @get:PropertyName("specialRequest") @set:PropertyName("specialRequest")
@@ -82,6 +82,10 @@ data class Order(
     @get:PropertyName("timestamp") @set:PropertyName("timestamp")
     var createdAtMillis: Long = System.currentTimeMillis()
 ) {
+
+    @get:Exclude
+    val displayStatus: String
+        get() = orderStatus.ifBlank { status }
 
     /**
      * Helper to read 'createdAt' if stored as a Firebase Timestamp object instead of Long.

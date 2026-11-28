@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fooddash.app.ui.theme.*
 import com.fooddash.app.viewmodel.CartViewModel
+import com.fooddash.app.viewmodel.OrdersViewModel
 import com.fooddash.app.viewmodel.PaymentViewModel
 import kotlinx.coroutines.launch
 
@@ -42,15 +43,29 @@ private val MutedTextGray = Color(0xFF6B6B6B)
 private val CardBorderNeutral = Color(0xFFECE6E0)
 private val SoftCreamBadge = Color(0xFFFFF3E0)
 
+private fun toE164PhNumber(raw: String): String {
+    val trimmed = raw.trim()
+    val digits = trimmed.filter { it.isDigit() }
+    return when {
+        trimmed.startsWith("+63") && digits.length == 12 -> "+$digits"
+        digits.startsWith("639") && digits.length == 12 -> "+$digits"
+        digits.startsWith("09") && digits.length == 11 -> "+63${digits.substring(1)}"
+        digits.startsWith("9") && digits.length == 10 -> "+63$digits"
+        trimmed.startsWith("+") -> trimmed
+        else -> "+63$digits"
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaymentOtpScreen(
     phoneNumber: String,
     orderId: String,
-    paymentMethodName: String, // "gcash" or "card"
+    paymentMethodName: String,
     maskedCard: String? = null,
     totalAmount: Double = 0.0,
     cartViewModel: CartViewModel = viewModel(),
+    ordersViewModel: OrdersViewModel = viewModel(),
     viewModel: PaymentViewModel,
     onBack: () -> Unit,
     onPaymentSuccess: (String) -> Unit
@@ -61,20 +76,29 @@ fun PaymentOtpScreen(
     val countdown by viewModel.countdown.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
 
-    // Grab current cart items directly from CartViewModel
+    val formattedPhone = remember(phoneNumber) { toE164PhNumber(phoneNumber) }
     val items = cartViewModel.items
 
     val coroutineScope = rememberCoroutineScope()
     var verificationError by remember { mutableStateOf<String?>(null) }
     val last4Digits = maskedCard?.takeLast(4)
 
-    // Setup focus requesters for the 6 OTP input boxes
     val focusRequesters = remember { List(6) { FocusRequester() } }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(formattedPhone) {
+        verificationError = null
         viewModel.clearOtp()
-        // Request focus on the first box when screen opens
         focusRequesters.first().requestFocus()
+
+        if (activity != null) {
+            viewModel.sendOtp(
+                activity = activity,
+                phoneNumber = formattedPhone,
+                onCodeSent = { verificationError = null },
+                onAutoVerified = { verificationError = null },
+                onError = { err -> verificationError = err }
+            )
+        }
     }
 
     val isComplete = otpDigits.all { it.length == 1 }
@@ -83,10 +107,9 @@ fun PaymentOtpScreen(
         containerColor = HeaderYellow,
         bottomBar = {
             Surface(
-                color = Color.White,
-                shadowElevation = 12.dp,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                modifier = Modifier.fillMaxWidth()
+                color = SheetOffWhite,
+                shadowElevation = 0.dp,
+                shape = RoundedCornerShape(0.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -99,13 +122,15 @@ fun PaymentOtpScreen(
                             coroutineScope.launch {
                                 val mappedItems = items.map {
                                     mapOf(
-                                        "id" to it.menuItem.id,
-                                        "itemId" to it.menuItem.id,
-                                        "name" to it.menuItem.name,
-                                        "price" to it.menuItem.price,
-                                        "quantity" to it.quantity,
-                                        "lineTotal" to it.lineTotal,
-                                        "specialRequest" to (it.specialRequest ?: "")
+                                        "id"             to it.menuItem.id,
+                                        "itemId"         to it.menuItem.id,
+                                        "name"           to it.menuItem.name,
+                                        "price"          to it.unitPrice,
+                                        "quantity"       to it.quantity,
+                                        "lineTotal"      to it.lineTotal,
+                                        "specialRequest" to it.specialRequest,
+                                        "addOnLabel"     to it.addOnLabel,
+                                        "addOnPrice"     to it.addOnPrice
                                     )
                                 }
 
@@ -117,6 +142,7 @@ fun PaymentOtpScreen(
                                     items = mappedItems,
                                     onSuccess = {
                                         cartViewModel.clearCart()
+                                        ordersViewModel.reloadOrders()
                                         onPaymentSuccess(orderId)
                                     },
                                     onFailure = { errorMsg ->
@@ -169,7 +195,7 @@ fun PaymentOtpScreen(
                 .background(HeaderYellow)
                 .padding(bottom = paddingValues.calculateBottomPadding())
         ) {
-            // ── Warm Yellow Top Header ─────────────────────────────────────
+            // ── Top Header ─────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -192,9 +218,7 @@ fun PaymentOtpScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
-
                 Spacer(modifier = Modifier.width(12.dp))
-
                 Text(
                     text = "Verify OTP",
                     fontSize = 20.sp,
@@ -203,7 +227,7 @@ fun PaymentOtpScreen(
                 )
             }
 
-            // ── Curved Off-White Content Sheet ─────────────────────────────
+            // ── Content Sheet ───────────────────────────────────────────────
             Surface(
                 color = SheetOffWhite,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -258,7 +282,7 @@ fun PaymentOtpScreen(
                             Spacer(modifier = Modifier.height(6.dp))
 
                             Text(
-                                text = "A 6-digit code was sent to $phoneNumber",
+                                text = "A 6-digit code was sent to $formattedPhone",
                                 fontSize = 13.sp,
                                 color = MutedTextGray,
                                 textAlign = TextAlign.Center
@@ -308,13 +332,14 @@ fun PaymentOtpScreen(
                                         value = digit,
                                         onValueChange = { newValue ->
                                             verificationError = null
-                                            if (newValue.isNotEmpty()) {
-                                                val char = newValue.takeLast(1)
+                                            val digitsOnly = newValue.filter { it.isDigit() }
+                                            if (digitsOnly.isNotEmpty()) {
+                                                val char = digitsOnly.takeLast(1)
                                                 viewModel.updateOtpDigit(index, char)
-                                                if (index < 5 && char.isNotEmpty()) {
+                                                if (index < 5) {
                                                     focusRequesters[index + 1].requestFocus()
                                                 }
-                                            } else {
+                                            } else if (newValue.isEmpty()) {
                                                 viewModel.updateOtpDigit(index, "")
                                                 if (index > 0) {
                                                     focusRequesters[index - 1].requestFocus()
@@ -374,15 +399,16 @@ fun PaymentOtpScreen(
                                 TextButton(
                                     onClick = {
                                         if (countdown == 0 && activity != null) {
+                                            verificationError = null
                                             viewModel.sendOtp(
                                                 activity = activity,
+                                                phoneNumber = formattedPhone,
                                                 onCodeSent = {
+                                                    verificationError = null
                                                     Toast.makeText(context, "New OTP sent!", Toast.LENGTH_SHORT).show()
                                                 },
-                                                onAutoVerified = {},
-                                                onError = { err ->
-                                                    verificationError = err
-                                                }
+                                                onAutoVerified = { verificationError = null },
+                                                onError = { err -> verificationError = err }
                                             )
                                         }
                                     },

@@ -87,7 +87,7 @@ fun MenuListScreen(
         containerColor = SheetOffWhite,
         bottomBar = {
             FoodDashBottomBar(
-                current = BottomTab.HOME,
+                current = null,
                 cartBadgeCount = cartViewModel.itemCount,
                 onTabSelected = onTabSelected
             )

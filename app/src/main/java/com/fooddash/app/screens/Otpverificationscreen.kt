@@ -1,11 +1,43 @@
 package com.fooddash.app.screens
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -26,9 +58,17 @@ import kotlinx.coroutines.delay
 @Composable
 fun OtpVerificationScreen(
     viewModel: AuthViewModel,
-    onVerified: (isAdmin: Boolean) -> Unit
+    onVerified: (isAdmin: Boolean) -> Unit,
+    onBackToLogin: () -> Unit = {}
 ) {
-    var secondsLeft by remember { mutableStateOf(60) }
+    var secondsLeft by remember { mutableIntStateOf(60) }
+
+    val screenBg = Color(0xFFFBF5EE)
+    val surfaceWhite = Color(0xFFFFFFFF)
+    val brandOrange = Color(0xFFE95322)
+    val badgeBg = Color(0xFFFFEFE6)
+    val textDark = Color(0xFF1F1F1F)
+    val textMuted = Color(0xFF6B6560)
 
     LaunchedEffect(secondsLeft) {
         if (secondsLeft > 0) {
@@ -38,12 +78,27 @@ fun OtpVerificationScreen(
     }
 
     Scaffold(
+        containerColor = screenBg,
         topBar = {
             TopAppBar(
                 title = {},
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent
+                ),
                 navigationIcon = {
-                    IconButton(onClick = { /* intentionally no back: must verify or sign out */ }) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                    IconButton(
+                        onClick = onBackToLogin,
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(surfaceWhite)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Login",
+                            tint = textDark
+                        )
                     }
                 }
             )
@@ -53,73 +108,142 @@ fun OtpVerificationScreen(
             modifier = Modifier
                 .padding(padding)
                 .padding(horizontal = 24.dp)
-                .fillMaxSize()
+                .fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Spacer(Modifier.height(24.dp))
-            Text(
-                "Verify Your Email",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "We sent a verification link to your email address. Open it, then tap Verify below.",
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(40.dp))
-
-            viewModel.infoMessage?.let {
-                Text(
-                    it,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.primary
+            Box(
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MarkEmailUnread,
+                    contentDescription = null,
+                    tint = brandOrange,
+                    modifier = Modifier.size(40.dp)
                 )
-                Spacer(Modifier.height(16.dp))
             }
 
+            Spacer(Modifier.height(24.dp))
+
             Text(
-                if (secondsLeft > 0) "Resend link in 0:${secondsLeft.toString().padStart(2, '0')}" else "Didn't receive it?",
-                modifier = Modifier.fillMaxWidth(),
+                text = "Verify Your Email",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = textDark,
                 textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = "We sent a verification link to your email address. Open it in your inbox or spam folder, then tap Verify below.",
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            val statusMessage = viewModel.errorMessage ?: viewModel.infoMessage
+            statusMessage?.let { message ->
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = surfaceWhite,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = message,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = brandOrange,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
             Button(
                 onClick = {
                     viewModel.clearMessages()
                     viewModel.checkEmailVerified(
                         onVerified = onVerified,
-                        onNotYet = { viewModel.infoMessage = "Not verified yet. Check your inbox and tap the link first." }
+                        onNotYet = {
+                            if (viewModel.errorMessage == null) {
+                                viewModel.infoMessage = "Not verified yet. Check your inbox and tap the link first."
+                            }
+                        }
                     )
                 },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                enabled = viewModel.status != AuthStatus.LOADING
+                enabled = viewModel.status != AuthStatus.LOADING,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = brandOrange,
+                    contentColor = Color.White,
+                    disabledContainerColor = brandOrange.copy(alpha = 0.55f),
+                    disabledContentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
             ) {
                 if (viewModel.status == AuthStatus.LOADING) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
                 } else {
-                    Text("Verify")
+                    Text(
+                        text = "Verify",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            TextButton(
-                onClick = {
-                    viewModel.resendVerification()
-                    secondsLeft = 60
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = secondsLeft == 0
-            ) {
-                Text("Resend verification email")
+            Spacer(Modifier.height(18.dp))
+
+            if (secondsLeft > 0) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = surfaceWhite
+                ) {
+                    Text(
+                        text = "Resend link in 0:${secondsLeft.toString().padStart(2, '0')}",
+                        fontSize = 13.sp,
+                        color = textMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
+                TextButton(
+                    onClick = {
+                        viewModel.clearMessages()
+                        viewModel.resendVerification()
+                        secondsLeft = 60
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Resend verification email",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = brandOrange
+                    )
+                }
             }
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }

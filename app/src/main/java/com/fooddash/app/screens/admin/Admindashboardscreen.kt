@@ -93,7 +93,10 @@ fun AdminDashboardScreen(
                             border = BorderStroke(1.dp, CardBorderColor)
                         ) {
                             IconButton(
-                                onClick = { viewModel.markOrdersSeen() },
+                                onClick = {
+                                    viewModel.markOrdersSeen()
+                                    navController.navigate(Routes.NOTIFICATIONS)
+                                },
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(Icons.Filled.Notifications, contentDescription = "Notifications", tint = TextDark, modifier = Modifier.size(20.dp))

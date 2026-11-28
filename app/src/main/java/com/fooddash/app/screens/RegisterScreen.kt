@@ -1,5 +1,9 @@
 package com.fooddash.app.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,33 +13,66 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fooddash.app.R
 import com.fooddash.app.screens.common.RegisterAnimatedBackground
 import com.fooddash.app.ui.theme.*
 import com.fooddash.app.viewmodel.AuthStatus
 import com.fooddash.app.viewmodel.AuthViewModel
 
+// ── Brand colors ──────────────────────────────────────────────────────────────
+private val BrandOrange = Color(0xFFF4820A)
+private val BrandOrangeLight = Color(0xFFFFB347)
+private val CardBg = Color(0xFFFFFBF7)
+
 private val roleOptions = listOf("Customer", "Admin")
+
+// ── Password strength ─────────────────────────────────────────────────────────
+private enum class PasswordStrength(
+    val label: String,
+    val color: Color,
+    val fraction: Float
+) {
+    EMPTY("", Color.Transparent, 0f),
+    WEAK("Weak", Color(0xFFE53935), 0.25f),
+    FAIR("Fair", Color(0xFFFF9800), 0.50f),
+    GOOD("Good", Color(0xFF43A047), 0.75f),
+    STRONG("Strong", Color(0xFF1B5E20), 1.00f)
+}
+
+private fun evaluatePasswordStrength(password: String): PasswordStrength {
+    if (password.isEmpty()) return PasswordStrength.EMPTY
+    var score = 0
+    if (password.length >= 8)                          score++
+    if (password.any { it.isUpperCase() })             score++
+    if (password.any { it.isDigit() })                 score++
+    return when (score) {
+        0    -> PasswordStrength.WEAK
+        1    -> PasswordStrength.FAIR
+        2    -> PasswordStrength.GOOD
+        else -> PasswordStrength.STRONG
+    }
+}
+
+private fun sanitizeFullName(raw: String): String =
+    raw.filter { ch ->
+        ch.isLetter() || ch.isWhitespace() || ch == '.' || ch == '-' || ch == '\''
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,18 +81,36 @@ fun RegisterScreen(
     onRegisterSuccess: () -> Unit,
     onNavigateToLogin: () -> Unit
 ) {
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var confirmPasswordVisible by remember { mutableStateOf(false) }
-    var role by remember { mutableStateOf(roleOptions.first()) }
-    var roleMenuExpanded by remember { mutableStateOf(false) }
-    var adminPasscode by remember { mutableStateOf("") }
+    var fullName          by remember { mutableStateOf("") }
+    var email             by remember { mutableStateOf("") }
+    var password          by remember { mutableStateOf("") }
+    var confirmPassword   by remember { mutableStateOf("") }
+    var passwordVisible   by remember { mutableStateOf(false) }
+    var confirmVisible    by remember { mutableStateOf(false) }
+    var role              by remember { mutableStateOf(roleOptions.first()) }
+    var roleMenuExpanded  by remember { mutableStateOf(false) }
+    var adminPasscode     by remember { mutableStateOf("") }
 
-    // Password mismatch validation flag
-    val passwordsMatch = password == confirmPassword
+    val passwordsMatch   = password == confirmPassword
+    val strength         = evaluatePasswordStrength(password)
+
+    // Animated bar width fraction
+    val barFraction by animateFloatAsState(
+        targetValue  = strength.fraction,
+        animationSpec = tween(400),
+        label        = "strength_bar"
+    )
+    val barColor by animateColorAsState(
+        targetValue  = strength.color,
+        animationSpec = tween(400),
+        label        = "strength_color"
+    )
+
+    // Password rule checks
+    val hasMinLength           = password.length >= 8
+    val hasUppercase           = password.any { it.isUpperCase() }
+    val hasNumber              = password.any { it.isDigit() }
+    val isPasswordStrongEnough = hasMinLength && hasUppercase && hasNumber
 
     RegisterAnimatedBackground {
         Scaffold(
@@ -65,425 +120,473 @@ fun RegisterScreen(
                     title = {},
                     navigationIcon = {
                         IconButton(onClick = onNavigateToLogin) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Brown90
-                            )
+                            Icon(Icons.Filled.ArrowBack, "Back", tint = Brown90)
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    )
                 )
             }
         ) { padding ->
             Column(
                 modifier = Modifier
                     .padding(padding)
-                    .padding(horizontal = 24.dp)
+                    .padding(horizontal = 22.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Brand Header Badge
+                // ── Logo ──────────────────────────────────────────────────────
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(OrangeLight),
+                        .size(90.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(BrandOrange, BrandOrangeLight)
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Restaurant,
-                        contentDescription = "FoodDash Register Logo",
-                        tint = Orange60,
-                        modifier = Modifier.size(38.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.logo1),
+                        contentDescription = "FoodDash Logo",
+                        modifier = Modifier
+                            .size(74.dp)
+                            .clip(RoundedCornerShape(18.dp)),
+                        contentScale = ContentScale.Fit
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
 
                 Text(
-                    text = "Register Account",
+                    "Create Account",
                     fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = Brown90
                 )
-
                 Text(
-                    text = "Join FoodDash!",
+                    "Join FoodDash today!",
                     fontSize = 14.sp,
                     color = Brown50
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(Modifier.height(20.dp))
 
-                // Form Card with semi-transparent background to reveal glowing animations behind
+                // ── Form card ─────────────────────────────────────────────────
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = Cream10.copy(alpha = 0.88f),
+                    shape = RoundedCornerShape(28.dp),
+                    color = CardBg.copy(alpha = 0.93f),
                     tonalElevation = 6.dp,
-                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Orange60.copy(alpha = 0.25f))
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.5.dp, BrandOrange.copy(alpha = 0.20f)
+                    )
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp)
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Full Name Input
-                        Text(
-                            text = "Full name",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brown90,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        OutlinedTextField(
+
+                        // Full name (letters & spaces only — no numbers)
+                        RegisterField(
+                            label = "Full Name",
                             value = fullName,
-                            onValueChange = { fullName = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("e.g. Juan Cruz", color = Brown50.copy(alpha = 0.6f)) },
+                            onValueChange = { fullName = sanitizeFullName(it) },
+                            placeholder = "e.g. Juan dela Cruz",
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = Orange60
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Cream10,
-                                unfocusedContainerColor = Cream10,
-                                focusedBorderColor = Orange60,
-                                unfocusedBorderColor = CreamBorder,
-                                focusedTextColor = Brown90,
-                                unfocusedTextColor = Brown90
-                            )
+                                Icon(Icons.Filled.Person, null,
+                                    tint = BrandOrange, modifier = Modifier.size(20.dp))
+                            }
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Email Input
-                        Text(
-                            text = "Email",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brown90,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        OutlinedTextField(
+                        // Email
+                        RegisterField(
+                            label = "Email",
                             value = email,
-                            onValueChange = { email = it.filterNot { ch -> ch == ' ' } },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("enter your email", color = Brown50.copy(alpha = 0.6f)) },
+                            onValueChange = { email = it.filterNot { c -> c == ' ' } },
+                            placeholder = "enter your email",
+                            keyboardType = KeyboardType.Email,
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Email,
-                                    contentDescription = null,
-                                    tint = Orange60
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Cream10,
-                                unfocusedContainerColor = Cream10,
-                                focusedBorderColor = Orange60,
-                                unfocusedBorderColor = CreamBorder,
-                                focusedTextColor = Brown90,
-                                unfocusedTextColor = Brown90
-                            )
+                                Icon(Icons.Filled.Email, null,
+                                    tint = BrandOrange, modifier = Modifier.size(20.dp))
+                            }
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Password Input
-                        Text(
-                            text = "Password",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brown90,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it.filterNot { ch -> ch == ' ' } },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("enter your password", color = Brown50.copy(alpha = 0.6f)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = Orange60
-                                )
-                            },
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            trailingIcon = {
-                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = "Toggle password visibility",
-                                        tint = Brown50
-                                    )
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Cream10,
-                                unfocusedContainerColor = Cream10,
-                                focusedBorderColor = Orange60,
-                                unfocusedBorderColor = CreamBorder,
-                                focusedTextColor = Brown90,
-                                unfocusedTextColor = Brown90
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Confirm Password Input
-                        Text(
-                            text = "Confirm Password",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brown90,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        OutlinedTextField(
-                            value = confirmPassword,
-                            onValueChange = { confirmPassword = it.filterNot { ch -> ch == ' ' } },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            placeholder = { Text("re-enter your password", color = Brown50.copy(alpha = 0.6f)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = null,
-                                    tint = Orange60
-                                )
-                            },
-                            visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            trailingIcon = {
-                                IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
-                                    Icon(
-                                        imageVector = if (confirmPasswordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                        contentDescription = "Toggle confirm password visibility",
-                                        tint = Brown50
-                                    )
-                                }
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            isError = confirmPassword.isNotEmpty() && !passwordsMatch,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Cream10,
-                                unfocusedContainerColor = Cream10,
-                                focusedBorderColor = Orange60,
-                                unfocusedBorderColor = CreamBorder,
-                                focusedTextColor = Brown90,
-                                unfocusedTextColor = Brown90
-                            )
-                        )
-
-                        if (confirmPassword.isNotEmpty() && !passwordsMatch) {
-                            Text(
-                                text = "Passwords do not match",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Role Selector Dropdown
-                        Text(
-                            text = "Role",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brown90,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                        ExposedDropdownMenuBox(
-                            expanded = roleMenuExpanded,
-                            onExpandedChange = { roleMenuExpanded = it }
-                        ) {
+                        // Password
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FieldLabel("Password")
                             OutlinedTextField(
-                                value = role,
-                                onValueChange = {},
-                                readOnly = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(),
+                                value = password,
+                                onValueChange = { password = it.filterNot { c -> c == ' ' } },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = password.isNotEmpty() && !isPasswordStrongEnough,
+                                placeholder = {
+                                    Text("enter your password",
+                                        color = Brown50.copy(alpha = 0.5f), fontSize = 13.sp)
+                                },
                                 leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Badge,
-                                        contentDescription = null,
-                                        tint = Orange60
-                                    )
+                                    Icon(Icons.Filled.Lock, null,
+                                        tint = BrandOrange, modifier = Modifier.size(20.dp))
                                 },
                                 trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = roleMenuExpanded)
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible }
+                                    ) {
+                                        Icon(
+                                            if (passwordVisible) Icons.Filled.VisibilityOff
+                                            else Icons.Filled.Visibility,
+                                            null, tint = Brown50,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = Cream10,
-                                    unfocusedContainerColor = Cream10,
-                                    focusedBorderColor = Orange60,
-                                    unfocusedBorderColor = CreamBorder,
-                                    focusedTextColor = Brown90,
-                                    unfocusedTextColor = Brown90
-                                )
+                                visualTransformation = if (passwordVisible)
+                                    VisualTransformation.None
+                                else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors()
                             )
-                            ExposedDropdownMenu(
-                                expanded = roleMenuExpanded,
-                                onDismissRequest = { roleMenuExpanded = false },
-                                modifier = Modifier.background(Cream20)
-                            ) {
-                                roleOptions.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(text = option, color = Brown90) },
-                                        onClick = {
-                                            role = option
-                                            roleMenuExpanded = false
-                                        }
+
+                            // ── Strength bar ──────────────────────────────────
+                            if (password.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFE0E0E0))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(barFraction)
+                                                .clip(CircleShape)
+                                                .background(barColor)
+                                        )
+                                    }
+                                    Text(
+                                        text = strength.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = barColor
                                     )
+                                }
+                            }
+
+                            // ── Rule checklist ────────────────────────────────
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                PasswordRule("At least 8 characters", hasMinLength)
+                                PasswordRule("One capital letter",    hasUppercase)
+                                PasswordRule("One number",            hasNumber)
+                            }
+
+                            if (password.isNotEmpty() && !isPasswordStrongEnough) {
+                                Text(
+                                    text = "Complete all password requirements above to register.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
+                            }
+                        }
+
+                        // Confirm password
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FieldLabel("Confirm Password")
+                            OutlinedTextField(
+                                value = confirmPassword,
+                                onValueChange = {
+                                    confirmPassword = it.filterNot { c -> c == ' ' }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = confirmPassword.isNotEmpty() && !passwordsMatch,
+                                placeholder = {
+                                    Text("re-enter your password",
+                                        color = Brown50.copy(alpha = 0.5f), fontSize = 13.sp)
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Lock, null,
+                                        tint = BrandOrange, modifier = Modifier.size(20.dp))
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { confirmVisible = !confirmVisible }) {
+                                        Icon(
+                                            if (confirmVisible) Icons.Filled.VisibilityOff
+                                            else Icons.Filled.Visibility,
+                                            null, tint = Brown50,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (confirmVisible)
+                                    VisualTransformation.None
+                                else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = fieldColors()
+                            )
+                            if (confirmPassword.isNotEmpty() && !passwordsMatch) {
+                                Text(
+                                    "Passwords do not match",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
+                            if (confirmPassword.isNotEmpty() && passwordsMatch) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(start = 4.dp)
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, null,
+                                        tint = Color(0xFF43A047),
+                                        modifier = Modifier.size(14.dp))
+                                    Text("Passwords match", fontSize = 11.sp,
+                                        color = Color(0xFF43A047),
+                                        fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
 
-                        // Admin Security Passcode field (When 'Admin' is selected)
-                        if (role == "Admin") {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Admin Security Passcode",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brown90,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
-                            OutlinedTextField(
-                                value = adminPasscode,
-                                onValueChange = { adminPasscode = it.trim() },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                placeholder = { Text("Ask Main Admin for Passcode", color = Brown50.copy(alpha = 0.6f)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Security,
-                                        contentDescription = null,
-                                        tint = Orange60
-                                    )
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                visualTransformation = PasswordVisualTransformation(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = Cream10,
-                                    unfocusedContainerColor = Cream10,
-                                    focusedBorderColor = Orange60,
-                                    unfocusedBorderColor = CreamBorder,
-                                    focusedTextColor = Brown90,
-                                    unfocusedTextColor = Brown90
+                        // Role selector
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FieldLabel("Role")
+                            ExposedDropdownMenuBox(
+                                expanded = roleMenuExpanded,
+                                onExpandedChange = { roleMenuExpanded = it }
+                            ) {
+                                OutlinedTextField(
+                                    value = role,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .menuAnchor(),
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Badge, null,
+                                            tint = BrandOrange, modifier = Modifier.size(20.dp))
+                                    },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(
+                                            expanded = roleMenuExpanded
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors()
                                 )
-                            )
-                            Text(
-                                text = "* Admin accounts require permission or a valid security passcode from the primary admin.",
-                                fontSize = 12.sp,
-                                color = Orange60,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                                ExposedDropdownMenu(
+                                    expanded = roleMenuExpanded,
+                                    onDismissRequest = { roleMenuExpanded = false },
+                                    modifier = Modifier.background(CardBg)
+                                ) {
+                                    roleOptions.forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option, color = Brown90) },
+                                            onClick = {
+                                                role = option
+                                                roleMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
 
+                        // Admin passcode
+                        if (role == "Admin") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FieldLabel("Admin Security Passcode")
+                                OutlinedTextField(
+                                    value = adminPasscode,
+                                    onValueChange = { adminPasscode = it.trim() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    placeholder = {
+                                        Text("Ask Main Admin for passcode",
+                                            color = Brown50.copy(alpha = 0.5f), fontSize = 13.sp)
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Security, null,
+                                            tint = BrandOrange, modifier = Modifier.size(20.dp))
+                                    },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = fieldColors()
+                                )
+                                Text(
+                                    "* Admin accounts require a valid passcode from the primary admin.",
+                                    fontSize = 11.sp,
+                                    color = BrandOrange,
+                                    modifier = Modifier.padding(start = 4.dp)
+                                )
+                            }
+                        }
+
+                        // Error message
                         viewModel.errorMessage?.let {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = it,
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
 
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(Modifier.height(4.dp))
 
-                        // Register Action Button
+                        // Register button
                         Button(
                             onClick = {
-                                try {
-                                    viewModel.clearMessages()
-                                    if (password != confirmPassword) {
-                                        // Optional safety guard check
-                                        return@Button
-                                    }
-                                    viewModel.register(
-                                        fullName = fullName,
-                                        email = email,
-                                        password = password,
-                                        role = role,
-                                        adminPasscode = if (role == "Admin") adminPasscode else null,
-                                        onSuccess = onRegisterSuccess
-                                    )
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
+                                viewModel.clearMessages()
+                                if (!isPasswordStrongEnough || password != confirmPassword) return@Button
+                                viewModel.register(
+                                    fullName    = fullName.trim(),
+                                    email       = email,
+                                    password    = password,
+                                    role        = role,
+                                    adminPasscode = if (role == "Admin") adminPasscode else null,
+                                    onSuccess   = onRegisterSuccess
+                                )
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp),
-                            shape = CircleShape,
+                                .height(52.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Brown70,
-                                contentColor = Cream10
+                                containerColor = BrandOrange,
+                                contentColor   = Color.White
                             ),
-                            enabled = viewModel.status != AuthStatus.LOADING && passwordsMatch && password.isNotEmpty()
+                            enabled = viewModel.status != AuthStatus.LOADING &&
+                                    isPasswordStrongEnough &&
+                                    passwordsMatch &&
+                                    fullName.isNotBlank() &&
+                                    email.isNotEmpty()
                         ) {
                             if (viewModel.status == AuthStatus.LOADING) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Cream10
+                                    modifier  = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color     = Color.White
                                 )
                             } else {
-                                Text(
-                                    text = "Register",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.HowToReg, null,
+                                        modifier = Modifier.size(20.dp))
+                                    Text("Create Account", fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(Modifier.height(20.dp))
 
-                // Footer Link
+                // Login link
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment     = Alignment.CenterVertically
                 ) {
+                    Text("Already have an account? ", fontSize = 14.sp, color = Brown50)
                     Text(
-                        text = "Already have an account? ",
+                        "Login",
                         fontSize = 14.sp,
-                        color = Brown50
-                    )
-                    Text(
-                        text = "Login",
-                        fontSize = 14.sp,
-                        color = Orange60,
+                        color = BrandOrange,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { onNavigateToLogin() }
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(Modifier.height(28.dp))
             }
         }
     }
 }
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brown90)
+}
+
+@Composable
+private fun RegisterField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    leadingIcon: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FieldLabel(label)
+        OutlinedTextField(
+            value         = value,
+            onValueChange = onValueChange,
+            modifier      = Modifier.fillMaxWidth(),
+            singleLine    = true,
+            placeholder   = {
+                Text(placeholder, color = Brown50.copy(alpha = 0.5f), fontSize = 13.sp)
+            },
+            leadingIcon   = leadingIcon,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            shape  = RoundedCornerShape(14.dp),
+            colors = fieldColors()
+        )
+    }
+}
+
+/** Single password requirement row with animated check/cross */
+@Composable
+private fun PasswordRule(text: String, satisfied: Boolean) {
+    val color by animateColorAsState(
+        targetValue  = if (satisfied) Color(0xFF43A047) else Color(0xFF9E9E9E),
+        animationSpec = tween(300),
+        label        = "rule_color"
+    )
+    Row(
+        verticalAlignment     = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = if (satisfied) Icons.Filled.CheckCircle
+            else Icons.Filled.RadioButtonUnchecked,
+            contentDescription = null,
+            tint   = color,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(text, fontSize = 11.sp, color = color)
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor   = Color(0xFFFFFBF7),
+    unfocusedContainerColor = Color(0xFFFFFBF7),
+    focusedBorderColor      = Color(0xFFF4820A),
+    unfocusedBorderColor    = Color(0xFFE8D5C4),
+    focusedTextColor        = Brown90,
+    unfocusedTextColor      = Brown90
+)

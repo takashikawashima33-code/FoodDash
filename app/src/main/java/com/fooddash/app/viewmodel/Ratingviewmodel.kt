@@ -23,11 +23,16 @@ class RatingViewModel(
     var errorMessage by mutableStateOf<String?>(null)
 
     fun submit(orderId: String, itemName: String) {
+        if (isSubmitting || submitted) return
+
         if (foodRating == 0 || vendorRating == 0) {
             errorMessage = "Please rate both the food and the vendor."
             return
         }
+
+        errorMessage = null
         isSubmitting = true
+
         viewModelScope.launch {
             val result = repository.submitRating(
                 Rating(
@@ -35,7 +40,7 @@ class RatingViewModel(
                     itemName = itemName,
                     foodRating = foodRating,
                     vendorRating = vendorRating,
-                    comment = comment
+                    comment = comment.trim()
                 )
             )
             isSubmitting = false
@@ -46,5 +51,14 @@ class RatingViewModel(
                 errorMessage = it.localizedMessage ?: "Couldn't submit feedback. Please try again."
             }
         }
+    }
+
+    fun resetState() {
+        foodRating = 0
+        vendorRating = 0
+        comment = ""
+        isSubmitting = false
+        submitted = false
+        errorMessage = null
     }
 }

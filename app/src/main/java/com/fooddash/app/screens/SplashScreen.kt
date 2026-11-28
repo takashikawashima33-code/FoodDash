@@ -4,6 +4,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -104,15 +105,27 @@ fun SplashScreen(
 
         // ── Auth routing ──────────────────────────────────────────────────────
         try {
-            val currentUser = FirebaseAuth.getInstance().currentUser
-            if (currentUser != null) {
+            val auth = FirebaseAuth.getInstance()
+            val initialUser = auth.currentUser
+            if (initialUser != null) {
+                try {
+                    initialUser.reload().await()
+                } catch (_: Exception) {
+                }
+
+                val freshUser = auth.currentUser ?: initialUser
                 val userDoc = FirebaseFirestore.getInstance()
                     .collection("users")
-                    .document(currentUser.uid)
+                    .document(freshUser.uid)
                     .get()
                     .await()
-                val role = userDoc.getString("role") ?: "Customer"
-                if (role == "Admin") onNavigateToAdmin() else onNavigateToHome()
+
+                val role = userDoc.getString("role")?.trim().orEmpty()
+                if (role.equals("Admin", ignoreCase = true)) {
+                    onNavigateToAdmin()
+                } else {
+                    onNavigateToHome()
+                }
             } else {
                 onNavigateToLanding()
             }
@@ -256,7 +269,7 @@ private fun LoadingDots(alpha: Float) {
             Box(
                 modifier = Modifier
                     .size(8.dp * s)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .clip(CircleShape)
                     .background(SplashOrange.copy(alpha = 0.6f * s))
             )
         }

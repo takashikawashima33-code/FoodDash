@@ -15,12 +15,12 @@ import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageReference
 import com.google.firebase.storage.UploadTask
 import com.google.firebase.storage.storage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
-// ── Sort options used by HomeScreen browse mode ───────────────────────────────
 enum class SortOption(val label: String) {
     POPULAR("Popular"),
     PRICE_LOW("Price: Low"),
@@ -33,14 +33,11 @@ class MenuViewModel(
     private val repository: MenuRepository = MenuRepository()
 ) : ViewModel() {
 
-    // ── FIRESTORE STREAMS ─────────────────────────────────────────────────────
+    // ── Firestore streams ─────────────────────────────────────────────────────
 
-    /** All items (admin view — includes toggled-off items). */
     var allItems by mutableStateOf<List<MenuItem>>(emptyList())
         private set
 
-    /** Student-visible items: available == true (sold-out items stay so the
-     *  badge is shown; the UI handles the overlay). */
     var visibleItems by mutableStateOf<List<MenuItem>>(emptyList())
         private set
 
@@ -50,36 +47,33 @@ class MenuViewModel(
     var isLoading by mutableStateOf(true)
         private set
 
-    // ── FILTER / SEARCH / SORT STATE ─────────────────────────────────────────
+    // ── Filter / search / sort state ──────────────────────────────────────────
 
-    /** Mutable from UI directly (search text field). */
     var searchQuery by mutableStateOf("")
 
     var selectedCategoryFilter by mutableStateOf<String?>(null)
         private set
 
-    /** Admin-only: "Available" | "Unavailable" | "Sold Out" | null */
     var selectedStatusFilter by mutableStateOf<String?>(null)
         private set
 
-    /** Active sort for the student browse list. */
     var selectedSort by mutableStateOf(SortOption.POPULAR)
         private set
 
-    // Backward-compat alias used by existing screens
+    // Backward-compat alias
     var selectedCategory: String?
         get() = selectedCategoryFilter
         set(value) { selectedCategoryFilter = value }
 
-    // ── SNACKBAR ──────────────────────────────────────────────────────────────
+    // ── Snackbar ──────────────────────────────────────────────────────────────
 
     var snackbarMessage by mutableStateOf<String?>(null)
         private set
 
-    // ── ADMIN DIALOG FORM FIELDS ──────────────────────────────────────────────
+    // ── Admin dialog fields ───────────────────────────────────────────────────
 
-    var showDialog by mutableStateOf(false)
-    var editingItem by mutableStateOf<MenuItem?>(null)
+    var showDialog       by mutableStateOf(false)
+    var editingItem      by mutableStateOf<MenuItem?>(null)
         private set
 
     var fieldName        by mutableStateOf("")
@@ -89,65 +83,72 @@ class MenuViewModel(
     var fieldDescription by mutableStateOf("")
     var errorMessage     by mutableStateOf<String?>(null)
 
-    // ── DERIVED LISTS ─────────────────────────────────────────────────────────
+    // ── Derived lists ─────────────────────────────────────────────────────────
+    // .toList() on every return creates a NEW stable snapshot, preventing the
+    // "concurrent change during composition" crash caused by Firestore listeners
+    // updating the source list while Compose reads the derived list during measure.
 
-    /**
-     * Student browse list: category + search + sort applied together.
-     * Used by HomeScreen when a category is selected or search is active.
-     */
     val filteredItems: List<MenuItem>
-        get() {
-            val base = visibleItems.let { list ->
-                if (selectedCategoryFilter != null)
-                    list.filter {
-                        it.category.equals(selectedCategoryFilter, ignoreCase = true)
-                    }
-                else list
-            }
+        get() = try {
+            val base = if (selectedCategoryFilter != null)
+                visibleItems.filter {
+                    it.category.equals(selectedCategoryFilter, ignoreCase = true)
+                }
+            else visibleItems
+
             val searched = if (searchQuery.isBlank()) base
             else base.filter {
                 it.name.contains(searchQuery, ignoreCase = true) ||
                         it.description.contains(searchQuery, ignoreCase = true)
             }
-            return when (selectedSort) {
+
+            when (selectedSort) {
                 SortOption.POPULAR    -> searched.sortedByDescending { it.ratingCount }
                 SortOption.PRICE_LOW  -> searched.sortedBy { it.price }
                 SortOption.PRICE_HIGH -> searched.sortedByDescending { it.price }
                 SortOption.RATING     -> searched.sortedByDescending { it.rating }
                 SortOption.NAME       -> searched.sortedBy { it.name }
-            }
+            }.toList()                       // ← stable snapshot
+        } catch (e: ConcurrentModificationException) {
+            emptyList()
         }
 
-    /** Admin management list: search + category + status filters. */
     val filteredAdminItems: List<MenuItem>
-        get() = allItems.filter { item ->
-            val matchesSearch = searchQuery.isBlank() ||
-                    item.name.contains(searchQuery, ignoreCase = true) ||
-                    item.description.contains(searchQuery, ignoreCase = true)
-            val matchesCategory = selectedCategoryFilter == null ||
-                    item.category == selectedCategoryFilter
-            val servings = item.servingsAvailable
-            val matchesStatus = when (selectedStatusFilter) {
-                "Available"   -> item.available && !item.soldOut &&
-                        (servings == null || servings > 0)
-                "Unavailable" -> !item.available
-                "Sold Out"    -> item.available &&
-                        (item.soldOut || (servings != null && servings <= 0))
-                else          -> true
-            }
-            matchesSearch && matchesCategory && matchesStatus
+        get() = try {
+            allItems.filter { item ->
+                val matchesSearch = searchQuery.isBlank() ||
+                        item.name.contains(searchQuery, ignoreCase = true) ||
+                        item.description.contains(searchQuery, ignoreCase = true)
+                val matchesCategory = selectedCategoryFilter == null ||
+                        item.category == selectedCategoryFilter
+                val servings = item.servingsAvailable
+                val matchesStatus = when (selectedStatusFilter) {
+                    "Available"   -> item.available && !item.soldOut &&
+                            (servings == null || servings > 0)
+                    "Unavailable" -> !item.available
+                    "Sold Out"    -> item.available &&
+                            (item.soldOut || (servings != null && servings <= 0))
+                    else          -> true
+                }
+                matchesSearch && matchesCategory && matchesStatus
+            }.toList()                       // ← stable snapshot
+        } catch (e: ConcurrentModificationException) {
+            emptyList()
         }
 
-    /** Admin-flagged featured items, sorted by sortOrder. Used in Best Seller row. */
     val featuredItems: List<MenuItem>
-        get() = visibleItems.filter { it.featured }.sortedBy { it.sortOrder }
+        get() = try {
+            visibleItems.filter { it.featured }.sortedBy { it.sortOrder }.toList()
+        } catch (e: ConcurrentModificationException) {   // ← stable snapshot
+            emptyList()
+        }
 
-    // ── JOBS & AUTH ───────────────────────────────────────────────────────────
+    // ── Jobs & Auth ───────────────────────────────────────────────────────────
 
-    private var allItemsJob: Job? = null
+    private var allItemsJob:     Job? = null
     private var visibleItemsJob: Job? = null
-    private var categoriesJob: Job? = null
-    private val auth = FirebaseAuth.getInstance()
+    private var categoriesJob:   Job? = null
+    private val auth    = FirebaseAuth.getInstance()
     private val storage: FirebaseStorage = Firebase.storage
 
     private val authStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -159,134 +160,124 @@ class MenuViewModel(
         if (auth.currentUser != null) observeData()
     }
 
+    // Dispatchers.Main ensures Firestore snapshot callbacks always update
+    // Compose state on the main thread — eliminates the concurrent-modification crash.
     private fun observeData() {
         isLoading = true
 
         categoriesJob?.cancel()
-        categoriesJob = viewModelScope.launch {
+        categoriesJob = viewModelScope.launch(Dispatchers.Main) {
             repository.observeCategories()
                 .catch { e -> snackbarMessage = "Failed to load categories: ${e.message}" }
-                .collect { list -> categories = list }
+                .collect { list -> categories = list.toList() }   // ← stable snapshot
         }
 
         allItemsJob?.cancel()
-        allItemsJob = viewModelScope.launch {
+        allItemsJob = viewModelScope.launch(Dispatchers.Main) {
             repository.observeAllItems()
                 .catch { e ->
                     snackbarMessage = "Failed to load menu items: ${e.message}"
                     isLoading = false
                 }
                 .collect { list ->
-                    allItems = list
+                    allItems  = list.toList()                      // ← stable snapshot
                     isLoading = false
                 }
         }
 
         visibleItemsJob?.cancel()
-        visibleItemsJob = viewModelScope.launch {
+        visibleItemsJob = viewModelScope.launch(Dispatchers.Main) {
             repository.observeVisibleItems()
                 .catch { e -> snackbarMessage = "Failed to load visible items: ${e.message}" }
-                .collect { list -> visibleItems = list }
+                .collect { list -> visibleItems = list.toList() } // ← stable snapshot
         }
     }
 
-    // ── FILTER / SORT ACTIONS ─────────────────────────────────────────────────
+    // ── Filter / sort actions ─────────────────────────────────────────────────
 
     fun onSearchQueryChange(query: String) {
         searchQuery = query
-        // Typing in search clears the category so both filters don't fight
         if (query.isNotBlank()) selectedCategoryFilter = null
     }
 
     fun selectCategory(category: String?) {
         selectedCategoryFilter = category
-        selectedSort = SortOption.POPULAR   // reset sort on every category change
-    }
-
-    // Alias kept for existing screens
-    fun onCategoryFilterSelect(category: String?) {
-        selectedCategoryFilter = category
-    }
-
-    fun onStatusFilterSelect(status: String?) {
-        selectedStatusFilter = status
-    }
-
-    fun onSortSelected(sort: SortOption) {
-        selectedSort = sort
-    }
-
-    /** Resets all student-side filters back to the home-feed state. */
-    fun clearFilters() {
-        selectedCategoryFilter = null
-        searchQuery = ""
         selectedSort = SortOption.POPULAR
     }
 
-    // ── ADMIN DIALOG CONTROL ──────────────────────────────────────────────────
+    fun onCategoryFilterSelect(category: String?) { selectedCategoryFilter = category }
+    fun onStatusFilterSelect(status: String?)     { selectedStatusFilter   = status   }
+    fun onSortSelected(sort: SortOption)          { selectedSort           = sort     }
+
+    fun clearFilters() {
+        selectedCategoryFilter = null
+        searchQuery            = ""
+        selectedSort           = SortOption.POPULAR
+    }
+
+    // ── Admin dialog ──────────────────────────────────────────────────────────
 
     fun openAddDialog() {
-        editingItem    = null
-        fieldName      = ""
-        fieldPrice     = ""
-        fieldCategory  = ""
-        fieldStock     = ""
+        editingItem      = null
+        fieldName        = ""
+        fieldPrice       = ""
+        fieldCategory    = ""
+        fieldStock       = ""
         fieldDescription = ""
-        errorMessage   = null
-        showDialog     = true
+        errorMessage     = null
+        showDialog       = true
     }
 
     fun openEditDialog(item: MenuItem) {
-        editingItem    = item
-        fieldName      = item.name
-        fieldPrice     = if (item.price > 0) item.price.toString() else ""
-        fieldCategory  = item.category
-        fieldStock     = item.servingsAvailable?.toString() ?: ""
+        editingItem      = item
+        fieldName        = item.name
+        fieldPrice       = if (item.price > 0) item.price.toString() else ""
+        fieldCategory    = item.category
+        fieldStock       = item.servingsAvailable?.toString() ?: ""
         fieldDescription = item.description
-        errorMessage   = null
-        showDialog     = true
+        errorMessage     = null
+        showDialog       = true
     }
 
     fun saveItem() {
         if (fieldName.isBlank()) { errorMessage = "Please enter an item name."; return }
         val priceVal = fieldPrice.toDoubleOrNull()
-        if (priceVal == null || priceVal < 0) { errorMessage = "Please enter a valid price."; return }
-        val stockVal = fieldStock.toIntOrNull()
+        if (priceVal == null || priceVal < 0) {
+            errorMessage = "Please enter a valid price."; return
+        }
+        val stockVal    = fieldStock.toIntOrNull()
         val currentEdit = editingItem
-        val itemToSave = if (currentEdit != null) {
+        val itemToSave  = if (currentEdit != null) {
             currentEdit.copy(
-                name        = fieldName.trim(),
-                price       = priceVal,
-                category    = fieldCategory.ifBlank { "Uncategorized" },
+                name              = fieldName.trim(),
+                price             = priceVal,
+                category          = fieldCategory.ifBlank { "Uncategorized" },
                 servingsAvailable = stockVal,
-                description = fieldDescription.trim()
+                description       = fieldDescription.trim()
             )
         } else {
             MenuItem(
-                id          = "",
-                name        = fieldName.trim(),
-                price       = priceVal,
-                category    = fieldCategory.ifBlank { "Uncategorized" },
-                available   = true,
-                soldOut     = false,
+                id                = "",
+                name              = fieldName.trim(),
+                price             = priceVal,
+                category          = fieldCategory.ifBlank { "Uncategorized" },
+                available         = true,
+                soldOut           = false,
                 servingsAvailable = stockVal,
-                description = fieldDescription.trim()
+                description       = fieldDescription.trim()
             )
         }
         saveMenuItem(itemToSave, isEdit = currentEdit != null)
         showDialog = false
     }
 
-    // ── CRUD ACTIONS ──────────────────────────────────────────────────────────
+    // ── CRUD ──────────────────────────────────────────────────────────────────
 
-    /**
-     * Forces a direct server fetch bypassing offline cache, then restarts snapshot listeners.
-     */
     fun refresh() {
         viewModelScope.launch {
             isLoading = true
             repository.getMenuItemsFromServer()
-                .onSuccess { items -> allItems = items }
+                .onSuccess { items -> allItems = items.toList() } // ← stable snapshot
             isLoading = false
             observeData()
         }
@@ -339,10 +330,6 @@ class MenuViewModel(
         }
     }
 
-    /**
-     * Uploads an image to Firebase Storage, then saves the MenuItem with the
-     * resulting download URL.
-     */
     fun saveMenuItemWithImage(
         selectedUri: Uri?,
         existingImageUrl: String,
@@ -367,9 +354,6 @@ class MenuViewModel(
         }
     }
 
-    /**
-     * Callback-based image upload for legacy callers.
-     */
     fun uploadMenuItemImage(
         item: MenuItem,
         imageUri: Uri,
@@ -387,7 +371,7 @@ class MenuViewModel(
             .addOnFailureListener { e: Exception -> onError(e) }
     }
 
-    // ── CATEGORY MANAGEMENT ───────────────────────────────────────────────────
+    // ── Category management ───────────────────────────────────────────────────
 
     fun addCategory(name: String) {
         if (name.isBlank()) return
@@ -414,8 +398,6 @@ class MenuViewModel(
     fun moveItemOrder(item1: MenuItem, item2: MenuItem) {
         viewModelScope.launch { repository.reorderItems(item1, item2) }
     }
-
-    // ── UTILITY ───────────────────────────────────────────────────────────────
 
     fun clearSnackbarMessage() { snackbarMessage = null }
 

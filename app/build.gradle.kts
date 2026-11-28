@@ -111,7 +111,7 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-storage")
     implementation("com.google.firebase:firebase-messaging")
-    implementation("com.google.firebase:firebase-functions-ktx")
+    implementation("com.google.firebase:firebase-functions")
 
     // Coroutines & Play Services tasks (.await())
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")

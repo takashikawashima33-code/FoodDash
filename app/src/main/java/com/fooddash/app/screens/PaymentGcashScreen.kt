@@ -1,6 +1,7 @@
 package com.fooddash.app.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,21 +19,40 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fooddash.app.viewmodel.PaymentViewModel
 
-private val HeaderYellow = Color(0xFFF5CB58)
-private val AccentOrangeRed = Color(0xFFE95322)
-private val TextDarkBrown = Color(0xFF391713)
-private val SheetOffWhite = Color(0xFFF8F8F8)
-private val MutedTextGray = Color(0xFF6B6B6B)
+private val HeaderYellow      = Color(0xFFF5CB58)
+private val AccentOrangeRed   = Color(0xFFE95322)
+private val TextDarkBrown     = Color(0xFF391713)
+private val SheetOffWhite     = Color(0xFFF8F8F8)
+private val MutedTextGray     = Color(0xFF6B6B6B)
 private val CardBorderNeutral = Color(0xFFECE6E0)
-private val SoftCreamBadge = Color(0xFFFFF3E0)
+private val SoftCreamBadge    = Color(0xFFFFF3E0)
+
+private fun sanitizePlusSixThreeSubscriber(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    val withoutPrefix = when {
+        digits.startsWith("639") && digits.length >= 12 -> digits.drop(2)
+        digits.startsWith("09") -> digits.drop(1)
+        else -> digits
+    }
+    val noLeadingZero = withoutPrefix.dropWhile { it == '0' }
+    val startsWithNine = if (noLeadingZero.isNotEmpty() && noLeadingZero.first() != '9') {
+        noLeadingZero.dropWhile { it != '9' }
+    } else {
+        noLeadingZero
+    }
+    return startsWithNine.take(10)
+}
 
 @Composable
 fun PaymentGcashScreen(
@@ -43,8 +63,9 @@ fun PaymentGcashScreen(
 ) {
     var phoneInput by remember { mutableStateOf("") }
 
-    val digitsOnly = phoneInput.filter { it.isDigit() }
-    val isValidPhone = digitsOnly.length in 10..11
+    val digitsOnly = phoneInput
+    val isValidPhone = digitsOnly.length == 10 && digitsOnly.startsWith("9")
+    val fullPhoneNumber = "+63$digitsOnly"
 
     Scaffold(
         containerColor = SheetOffWhite,
@@ -62,7 +83,10 @@ fun PaymentGcashScreen(
                         .padding(horizontal = 24.dp, vertical = 18.dp)
                 ) {
                     Button(
-                        onClick = { onProceedToOtp(digitsOnly) },
+                        onClick = {
+                            viewModel.updateGcashNumber(digitsOnly)
+                            onProceedToOtp(fullPhoneNumber)
+                        },
                         enabled = isValidPhone,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -89,7 +113,7 @@ fun PaymentGcashScreen(
                 .fillMaxSize()
                 .background(SheetOffWhite)
         ) {
-            // ── Warm Yellow Top Header ─────────────────────────────────────
+            // ── Header ────────────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -113,9 +137,7 @@ fun PaymentGcashScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = "GCash Payment",
                     fontSize = 20.sp,
@@ -124,7 +146,7 @@ fun PaymentGcashScreen(
                 )
             }
 
-            // ── Curved Off-White Content Sheet ─────────────────────────────
+            // ── Content ───────────────────────────────────────────────────────
             Surface(
                 color = SheetOffWhite,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
@@ -141,7 +163,10 @@ fun PaymentGcashScreen(
                 ) {
                     OrderSummaryCard(totalAmount = orderTotal)
 
-                    // GCash Info Card
+                    // GCash QR Code Card
+                    GcashQrCodeCard(totalAmount = orderTotal)
+
+                    // GCash info card
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White,
@@ -169,9 +194,7 @@ fun PaymentGcashScreen(
                                     )
                                 }
                             }
-
-                            Spacer(modifier = Modifier.width(14.dp))
-
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "GCash Wallet",
@@ -179,7 +202,7 @@ fun PaymentGcashScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = TextDarkBrown
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = "Enter your GCash-registered mobile number to receive a verification code.",
                                     fontSize = 12.sp,
@@ -190,7 +213,7 @@ fun PaymentGcashScreen(
                         }
                     }
 
-                    // Mobile Number Input Card
+                    // Phone number input
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = Color.White,
@@ -209,12 +232,14 @@ fun PaymentGcashScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = TextDarkBrown
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(Modifier.height(8.dp))
 
                             OutlinedTextField(
                                 value = phoneInput,
                                 onValueChange = { raw ->
-                                    phoneInput = raw.filter { it.isDigit() }.take(11)
+                                    val sanitized = sanitizePlusSixThreeSubscriber(raw)
+                                    phoneInput = sanitized
+                                    viewModel.updateGcashNumber(sanitized)
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -225,7 +250,7 @@ fun PaymentGcashScreen(
                                 ),
                                 placeholder = {
                                     Text(
-                                        text = "09XX XXX XXXX",
+                                        text = "9XX XXX XXXX",
                                         fontSize = 14.sp,
                                         color = MutedTextGray.copy(alpha = 0.7f)
                                     )
@@ -239,7 +264,9 @@ fun PaymentGcashScreen(
                                         modifier = Modifier.padding(start = 4.dp)
                                     )
                                 },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Phone
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = SheetOffWhite,
@@ -249,28 +276,172 @@ fun PaymentGcashScreen(
                                 )
                             )
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(Modifier.height(8.dp))
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = AccentOrangeRed,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            if (isValidPhone) {
                                 Text(
-                                    text = "10 or 11 digits required for OTP verification",
+                                    text = "Will verify: $fullPhoneNumber",
                                     fontSize = 11.sp,
-                                    color = MutedTextGray
+                                    color = AccentOrangeRed,
+                                    fontWeight = FontWeight.Medium
                                 )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = AccentOrangeRed,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Enter 10 digits starting with 9 (no leading 0)",
+                                        fontSize = 11.sp,
+                                        color = MutedTextGray
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GcashQrCodeCard(totalAmount: String) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, CardBorderNeutral),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF007DFE),
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("G", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                }
+                Text(
+                    text = "Scan to Pay via GCash",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextDarkBrown
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFFF8F9FA),
+                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                modifier = Modifier.size(180.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val canvasWidth = size.width
+                        val cellSize = canvasWidth / 21
+
+                        fun drawFinderPattern(startX: Int, startY: Int) {
+                            val x = startX * cellSize
+                            val y = startY * cellSize
+                            val sizeBox = 7 * cellSize
+                            drawRect(
+                                color = Color(0xFF1A202C),
+                                topLeft = Offset(x, y),
+                                size = Size(sizeBox, sizeBox)
+                            )
+                            drawRect(
+                                color = Color(0xFFF8F9FA),
+                                topLeft = Offset(x + cellSize, y + cellSize),
+                                size = Size(sizeBox - 2 * cellSize, sizeBox - 2 * cellSize)
+                            )
+                            drawRect(
+                                color = Color(0xFF007DFE),
+                                topLeft = Offset(x + 2 * cellSize, y + 2 * cellSize),
+                                size = Size(sizeBox - 4 * cellSize, sizeBox - 4 * cellSize)
+                            )
+                        }
+
+                        drawFinderPattern(0, 0)
+                        drawFinderPattern(14, 0)
+                        drawFinderPattern(0, 14)
+
+                        val paintColor = Color(0xFF2D3748)
+                        for (i in 0 until 21) {
+                            for (j in 0 until 21) {
+                                val inTopLeft = i < 8 && j < 8
+                                val inTopRight = i > 12 && j < 8
+                                val inBottomLeft = i < 8 && j > 12
+                                if (!inTopLeft && !inTopRight && !inBottomLeft) {
+                                    if ((i + j) % 3 == 0 || (i * j) % 5 == 1) {
+                                        drawRect(
+                                            color = if ((i + j) % 7 == 0) Color(0xFF007DFE) else paintColor,
+                                            topLeft = Offset(i * cellSize + 2f, j * cellSize + 2f),
+                                            size = Size(cellSize - 3f, cellSize - 3f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF007DFE),
+                        modifier = Modifier.size(36.dp),
+                        shadowElevation = 4.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "GC",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                text = "FoodDash Campus Kitchen",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextDarkBrown
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Account: 0917-123-4567  •  Amount: $totalAmount",
+                fontSize = 12.sp,
+                color = MutedTextGray,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

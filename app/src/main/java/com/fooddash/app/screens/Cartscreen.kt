@@ -1,11 +1,12 @@
 package com.fooddash.app.screens
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,11 +16,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -79,7 +80,7 @@ fun CartScreen(
         bottomBar = {
             FoodDashBottomBar(
                 current = BottomTab.CART,
-                cartBadgeCount = cartViewModel.items.sumOf { it.quantity },
+                cartBadgeCount = cartViewModel.itemCount,
                 onTabSelected = onTabSelected
             )
         }
@@ -158,10 +159,10 @@ fun CartScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = cartViewModel.items,
-                        key = { it.menuItem.id + it.specialRequest }
-                    ) { cartItem ->
+                        key = { index, item -> "${index}_${item.menuItem.id}_${item.specialRequest}_${item.addOnLabel}" }
+                    ) { _, cartItem ->
                         CartItemRow(
                             cartItem = cartItem,
                             onIncrease = { cartViewModel.incrementQuantity(cartItem) },
@@ -346,7 +347,7 @@ private fun CartItemRow(
                     color = BrandOrange
                 )
 
-                if (!cartItem.specialRequest.isNullOrBlank()) {
+                if (cartItem.specialRequest.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Note: ${cartItem.specialRequest}",
@@ -421,12 +422,27 @@ private fun QuantityButton(
     backgroundColor: Color,
     content: @Composable () -> Unit
 ) {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.85f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "qty_scale",
+        finishedListener = { pressed = false }
+    )
+
     Box(
         modifier = Modifier
+            .scale(scale)
             .size(30.dp)
             .clip(CircleShape)
             .background(backgroundColor)
-            .clickable(onClick = onClick),
+            .clickable {
+                pressed = true
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
         content()

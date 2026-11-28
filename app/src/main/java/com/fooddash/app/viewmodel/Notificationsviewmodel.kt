@@ -8,7 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.fooddash.app.model.AppNotification
 import com.fooddash.app.model.NotificationType
 import com.fooddash.app.repository.NotificationRepository
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 enum class NotificationTab { ALL, ORDERS, PROMOTIONS, ALERTS }
 
@@ -18,7 +21,7 @@ class NotificationsViewModel(
 
     var allNotifications by mutableStateOf<List<AppNotification>>(emptyList())
         private set
-    var isLoading by mutableStateOf(false)
+    var isLoading by mutableStateOf(true)
         private set
     var selectedTab by mutableStateOf(NotificationTab.ALL)
 
@@ -31,14 +34,34 @@ class NotificationsViewModel(
         }
 
     init {
-        load()
+        loadRealtime()
     }
 
-    fun load() {
+    private fun loadRealtime() {
         isLoading = true
         viewModelScope.launch {
-            allNotifications = repository.getNotifications().getOrDefault(emptyList())
-            isLoading = false
+            try {
+                val user = FirebaseAuth.getInstance().currentUser
+                val uid = user?.uid ?: ""
+                val userDoc = if (uid.isNotBlank()) {
+                    FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
+                } else null
+                val role = userDoc?.getString("role") ?: "Customer"
+
+                if (role == "Admin") {
+                    repository.observeAdminNotifications().collect { list ->
+                        allNotifications = list
+                        isLoading = false
+                    }
+                } else {
+                    repository.observeUserNotifications(uid).collect { list ->
+                        allNotifications = list
+                        isLoading = false
+                    }
+                }
+            } catch (e: Exception) {
+                isLoading = false
+            }
         }
     }
 }

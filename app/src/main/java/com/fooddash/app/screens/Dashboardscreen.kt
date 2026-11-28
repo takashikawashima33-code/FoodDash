@@ -34,6 +34,10 @@ import com.fooddash.app.screens.common.FoodDashBottomBar
 import com.fooddash.app.viewmodel.CartViewModel
 import com.fooddash.app.viewmodel.OrdersViewModel
 import com.fooddash.app.viewmodel.SettingsViewModel
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.tasks.await
 
 private val HeaderYellow = Color(0xFFF5CB58)
 private val AccentOrangeRed = Color(0xFFE95322)
@@ -63,27 +67,74 @@ fun DashboardScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showSwitchDialog by remember { mutableStateOf(false) }
 
-    // Animate content in on first composition
-    var contentVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        settingsViewModel.loadUserProfile()
-        contentVisible = true
+    val currentUser = FirebaseAuth.getInstance().currentUser
+    val currentUid = currentUser?.uid
+
+    var resolvedName by remember(currentUid) {
+        val initial = settingsViewModel.fullName.trim()
+            .ifBlank { currentUser?.displayName?.trim().orEmpty() }
+            .ifBlank { userName.trim() }
+            .takeIf { it.isNotBlank() && it != "Customer" && it != "User" }
+            ?: currentUser?.email?.substringBefore("@")
+            ?: "Student"
+        mutableStateOf(initial)
+    }
+    var resolvedRole by remember(currentUid, userRole) {
+        val initial = if (userRole.isBlank() || userRole == "Customer") "Student" else userRole
+        mutableStateOf(initial)
     }
 
-    val displayName = if (settingsViewModel.fullName.isNotBlank())
-        settingsViewModel.fullName else userName
+    var contentVisible by remember(currentUid) { mutableStateOf(false) }
+
+    LaunchedEffect(currentUid) {
+        settingsViewModel.loadUserProfile()
+
+        // 1. Try Firestore first (most reliable — this is what you registered with)
+        if (!currentUid.isNullOrBlank()) {
+            try {
+                val doc = FirebaseFirestore.getInstance()
+                    .collection("users")
+                    .document(currentUid)
+                    .get()
+                    .await()
+
+                val firestoreName = doc.getString("fullName")?.trim()
+                if (!firestoreName.isNullOrBlank() && firestoreName != "Customer" && firestoreName != "User") {
+                    resolvedName = firestoreName
+                }
+
+                val firestoreRole = doc.getString("role")?.trim()
+                if (!firestoreRole.isNullOrBlank()) {
+                    resolvedRole = if (firestoreRole == "Customer") "Student" else firestoreRole
+                }
+            } catch (_: Exception) { }
+        }
+
+        // 2. Fallback chain — only used if Firestore returned nothing
+        if (resolvedName.isBlank() || resolvedName == "Customer" || resolvedName == "User") {
+            resolvedName = currentUser?.displayName?.trim()
+                ?.takeIf { it.isNotBlank() && it != "Customer" && it != "User" }
+                ?: settingsViewModel.fullName.trim().takeIf { it.isNotBlank() && it != "Customer" && it != "User" }
+                ?: userName.trim().takeIf { it.isNotBlank() && it != "Customer" && it != "User" }
+                ?: currentUser?.email?.substringBefore("@")
+                ?: "Student"
+        }
+
+        // 3. Reload orders for the current user every time the uid changes
+        if (!currentUid.isNullOrBlank()) {
+            ordersViewModel.loadOrders()
+        }
+
+        contentVisible = true
+    }
 
     // ── Dialogs ──────────────────────────────────────────────────────────────
 
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            title = {
-                Text("Log Out", fontWeight = FontWeight.Bold, color = TextDarkBrown)
-            },
-            text = {
-                Text("Are you sure you want to log out?", color = MutedTextGray)
-            },
+            title = { Text("Log Out", fontWeight = FontWeight.Bold, color = TextDarkBrown) },
+            text = { Text("Are you sure you want to log out?", color = MutedTextGray) },
             confirmButton = {
                 TextButton(onClick = { showLogoutDialog = false; onLogout() }) {
                     Text("Log Out", color = LogoutRed, fontWeight = FontWeight.Bold)
@@ -102,9 +153,7 @@ fun DashboardScreen(
     if (showSwitchDialog) {
         AlertDialog(
             onDismissRequest = { showSwitchDialog = false },
-            title = {
-                Text("Switch Account", fontWeight = FontWeight.Bold, color = TextDarkBrown)
-            },
+            title = { Text("Switch Account", fontWeight = FontWeight.Bold, color = TextDarkBrown) },
             text = {
                 Text(
                     "You'll be signed out and taken to login to use a different account.",
@@ -132,61 +181,30 @@ fun DashboardScreen(
         containerColor = SheetOffWhite,
         bottomBar = {
             Column(modifier = Modifier.background(SheetOffWhite)) {
-                // Switch / Logout strip
                 Surface(
                     color = Color.White,
                     shadowElevation = 8.dp,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { showSwitchDialog = true },
-                            modifier = Modifier.weight(1f).height(44.dp),
-                            shape = RoundedCornerShape(50.dp),
-                            border = BorderStroke(1.dp, AccentOrangeRed),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = AccentOrangeRed
-                            )
-                        ) {
-                            Icon(
-                                Icons.Filled.SwapHoriz,
-                                null,
-                                modifier = Modifier.size(16.dp),
-                                tint = AccentOrangeRed
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Switch", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
                         Button(
                             onClick = { showLogoutDialog = true },
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(50.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LogoutRed
-                            )
+                            colors = ButtonDefaults.buttonColors(containerColor = LogoutRed)
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ExitToApp,
-                                null,
-                                modifier = Modifier.size(16.dp),
-                                tint = Color.White
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "Log Out",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, null,
+                                modifier = Modifier.size(18.dp), tint = Color.White)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Log Out", fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
-
                 FoodDashBottomBar(
                     current = BottomTab.PROFILE,
                     cartBadgeCount = cartViewModel.itemCount,
@@ -201,7 +219,7 @@ fun DashboardScreen(
                 .background(SheetOffWhite)
                 .padding(bottom = padding.calculateBottomPadding())
         ) {
-            // ── Warm Yellow Top Header ─────────────────────────────────────
+            // ── Yellow Top Header ──────────────────────────────────────────
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,139 +228,153 @@ fun DashboardScreen(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "My Profile",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextDarkBrown
-                )
+                Text("My Profile", fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold, color = TextDarkBrown)
             }
 
-            // ── Curved Off-White Content Sheet ─────────────────────────────
             Surface(
                 color = SheetOffWhite,
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                AnimatedVisibility(
-                    visible = contentVisible,
-                    enter = fadeIn(tween(350)) + slideInVertically(
-                        initialOffsetY = { it / 10 },
-                        animationSpec = tween(400, easing = EaseOutCubic)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                // ── Loading spinner shown WHILE Firestore fetch is in flight ──
+                // This replaces the old "Hello, Customer!" flash entirely.
+                if (!contentVisible) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
                     ) {
-                        // ── Profile card ──────────────────────────────────
-                        ProfileCard(
-                            displayName = displayName,
-                            userRole = userRole,
-                            photoUrl = settingsViewModel.profilePhotoUrl
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(32.dp),
+                            color = AccentOrangeRed,
+                            strokeWidth = 3.dp
                         )
-
-                        Spacer(Modifier.height(20.dp))
-
-                        // ── Quick access ──────────────────────────────────
-                        SectionLabel("Quick Access")
-                        Spacer(Modifier.height(10.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    }
+                } else {
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = fadeIn(tween(350)) + slideInVertically(
+                            initialOffsetY = { it / 10 },
+                            animationSpec = tween(400, easing = EaseOutCubic)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            QuickAccessCard(Icons.Filled.Receipt, "My Orders", Modifier.weight(1f), onMyOrdersClick)
-                            QuickAccessCard(Icons.Filled.FavoriteBorder, "Favorites", Modifier.weight(1f), onFavoritesClick)
-                            QuickAccessCard(Icons.Filled.ShoppingCart, "Cart", Modifier.weight(1f), onCartClick)
-                        }
-
-                        Spacer(Modifier.height(22.dp))
-
-                        // ── Recent orders ─────────────────────────────────
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SectionLabel("Recent Orders")
-                            Text(
-                                text = "View all",
-                                color = AccentOrangeRed,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable(onClick = onMyOrdersClick)
+                            ProfileCard(
+                                displayName = resolvedName,
+                                userRole = resolvedRole,
+                                photoUrl = settingsViewModel.profilePhotoUrl,
+                                onSwitchAccount = { showSwitchDialog = true }
                             )
-                        }
 
-                        Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(20.dp))
 
-                        when {
-                            ordersViewModel.isLoading -> {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        color = AccentOrangeRed,
-                                        strokeWidth = 2.5.dp
-                                    )
-                                }
+                            SectionLabel("Quick Access")
+                            Spacer(Modifier.height(10.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                QuickAccessCard(Icons.Filled.Receipt, "My Orders",
+                                    Modifier.weight(1f), onMyOrdersClick)
+                                QuickAccessCard(Icons.Filled.FavoriteBorder, "Favorites",
+                                    Modifier.weight(1f), onFavoritesClick)
+                                QuickAccessCard(Icons.Filled.ShoppingCart, "Cart",
+                                    Modifier.weight(1f), onCartClick)
                             }
-                            ordersViewModel.recentOrders.isEmpty() -> {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = Color.White,
-                                    border = BorderStroke(1.dp, CardBorderNeutral),
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "No orders yet — your first order will show up here.",
-                                        color = MutedTextGray,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(16.dp)
-                                    )
-                                }
+
+                            Spacer(Modifier.height(22.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SectionLabel("Recent Orders")
+                                Text(
+                                    text = "View all",
+                                    color = AccentOrangeRed,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable(onClick = onMyOrdersClick)
+                                )
                             }
-                            else -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    ordersViewModel.recentOrders.forEachIndexed { index, order ->
-                                        var rowVisible by remember { mutableStateOf(false) }
-                                        LaunchedEffect(Unit) {
-                                            kotlinx.coroutines.delay(index * 60L)
-                                            rowVisible = true
-                                        }
-                                        AnimatedVisibility(
-                                            visible = rowVisible,
-                                            enter = fadeIn(tween(250)) + slideInVertically(
-                                                initialOffsetY = { it / 5 },
-                                                animationSpec = tween(300)
-                                            )
-                                        ) {
-                                            RecentOrderRow(order)
+
+                            Spacer(Modifier.height(10.dp))
+
+                            when {
+                                ordersViewModel.isLoading -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            color = AccentOrangeRed,
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                }
+                                ordersViewModel.recentOrders.isEmpty() -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, CardBorderNeutral),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "No orders yet — your first order will show up here.",
+                                            color = MutedTextGray,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        ordersViewModel.recentOrders.forEachIndexed { index, order ->
+                                            var rowVisible by remember(order.id) {
+                                                mutableStateOf(false)
+                                            }
+                                            LaunchedEffect(order.id) {
+                                                delay(index * 60L)
+                                                rowVisible = true
+                                            }
+                                            AnimatedVisibility(
+                                                visible = rowVisible,
+                                                enter = fadeIn(tween(250)) + slideInVertically(
+                                                    initialOffsetY = { it / 5 },
+                                                    animationSpec = tween(300)
+                                                )
+                                            ) {
+                                                RecentOrderRow(order)
+                                            }
                                         }
                                     }
                                 }
                             }
+
+                            Spacer(Modifier.height(22.dp))
+
+                            SectionLabel("More")
+                            Spacer(Modifier.height(10.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MoreRow(Icons.Filled.Settings, "Settings", onSettingsClick)
+                                MoreRow(Icons.Filled.Feedback, "Share Suggestions", onSuggestionsClick)
+                            }
+
+                            Spacer(Modifier.height(16.dp))
                         }
-
-                        Spacer(Modifier.height(22.dp))
-
-                        // ── More ──────────────────────────────────────────
-                        SectionLabel("More")
-                        Spacer(Modifier.height(10.dp))
-
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MoreRow(Icons.Filled.Settings, "Settings", onSettingsClick)
-                            MoreRow(Icons.Filled.Feedback, "Share Suggestions", onSuggestionsClick)
-                        }
-
-                        Spacer(Modifier.height(16.dp))
                     }
                 }
             }
@@ -367,7 +399,8 @@ private fun SectionLabel(text: String) {
 private fun ProfileCard(
     displayName: String,
     userRole: String,
-    photoUrl: String?
+    photoUrl: String?,
+    onSwitchAccount: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -404,19 +437,43 @@ private fun ProfileCard(
                 }
             }
             Spacer(Modifier.width(14.dp))
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Hello, $displayName!",
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     color = TextDarkBrown
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = userRole,
-                    color = MutedTextGray,
-                    fontSize = 13.sp
-                )
+                Text(text = userRole, color = MutedTextGray, fontSize = 13.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SoftCreamBadge,
+                border = BorderStroke(1.dp, CardBorderNeutral),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onSwitchAccount)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = "Switch Account",
+                        tint = AccentOrangeRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Switch",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentOrangeRed
+                    )
+                }
             }
         }
     }
@@ -448,7 +505,9 @@ private fun QuickAccessCard(
             .scale(scale)
             .clip(RoundedCornerShape(20.dp))
             .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                interactionSource = remember {
+                    androidx.compose.foundation.interaction.MutableInteractionSource()
+                },
                 indication = null
             ) { onClick() }
     ) {
@@ -605,5 +664,4 @@ private fun MoreRow(
     }
 }
 
-// Easing helper (available in Compose 1.4+)
 private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)

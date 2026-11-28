@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -119,6 +120,19 @@ class OrderRepository(
         }
     }
 
+    private fun parseOrders(snapshot: QuerySnapshot): List<Order> {
+        return snapshot.documents.mapNotNull { doc ->
+            try {
+                doc.toObject(Order::class.java)?.apply {
+                    if (id.isEmpty()) id = doc.id
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "parseOrders: failed to parse doc ${doc.id}: ${e.message}")
+                null
+            }
+        }.sortedByDescending { it.createdAtMillis }
+    }
+
     /** Live-streams a single order's status — used by Order Tracking. */
     fun observeOrder(orderId: String): Flow<Order?> = callbackFlow {
         val registration = ordersCollection.document(orderId)
@@ -143,37 +157,43 @@ class OrderRepository(
 
     /**
      * Live-streams the signed-in user's order history.
+     * Attaches immediately for any already-signed-in user and updates on auth changes.
      */
     fun observeUserOrders(): Flow<List<Order>> = callbackFlow {
         var firestoreListener: ListenerRegistration? = null
+        var activeUid: String? = null
+
+        fun attachForUid(uid: String?) {
+            if (uid == activeUid && firestoreListener != null) return
+            firestoreListener?.remove()
+            firestoreListener = null
+            activeUid = uid
+
+            if (uid.isNullOrEmpty()) {
+                trySend(emptyList())
+                return
+            }
+
+            firestoreListener = ordersCollection
+                .whereEqualTo("userId", uid)
+                .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                    if (error != null) {
+                        Log.e(TAG, "observeUserOrders error for uid=$uid: ${error.message}", error)
+                        return@addSnapshotListener
+                    }
+
+                    if (snapshot != null) {
+                        val parsedOrders = parseOrders(snapshot)
+                        Log.d(TAG, "observeUserOrders: uid=$uid count=${parsedOrders.size} fromCache=${snapshot.metadata.isFromCache}")
+                        trySend(parsedOrders)
+                    }
+                }
+        }
+
+        attachForUid(auth.currentUser?.uid)
 
         val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            val uid = firebaseAuth.currentUser?.uid
-            firestoreListener?.remove()
-
-            if (!uid.isNullOrEmpty()) {
-                firestoreListener = ordersCollection
-                    .whereEqualTo("userId", uid)
-                    .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                        if (error != null) {
-                            Log.e(TAG, "observeUserOrders error: ${error.message}", error)
-                            trySend(emptyList())
-                            return@addSnapshotListener
-                        }
-
-                        if (snapshot != null) {
-                            val orders = snapshot.documents.mapNotNull { doc ->
-                                doc.toObject(Order::class.java)?.apply {
-                                    if (id.isEmpty()) id = doc.id
-                                }
-                            }.sortedByDescending { it.createdAtMillis }
-
-                            trySend(orders)
-                        }
-                    }
-            } else {
-                trySend(emptyList())
-            }
+            attachForUid(firebaseAuth.currentUser?.uid)
         }
 
         auth.addAuthStateListener(authListener)
@@ -185,25 +205,31 @@ class OrderRepository(
     }
 
     /**
-     * Forced server fetch bypassing local offline cache for pull-to-refresh sync.
+     * Forced server fetch bypassing local offline cache for pull-to-refresh sync,
+     * with fallback to default Firestore source if server fetch fails.
      */
     suspend fun getUserOrdersFromServer(): Result<List<Order>> {
         return try {
             val uid = auth.currentUser?.uid
                 ?: return Result.failure(IllegalStateException("Not signed in"))
-            val querySnapshot = ordersCollection
-                .whereEqualTo("userId", uid)
-                .get(Source.SERVER)
-                .await()
+            val querySnapshot = try {
+                ordersCollection
+                    .whereEqualTo("userId", uid)
+                    .get(Source.SERVER)
+                    .await()
+            } catch (e: Exception) {
+                Log.w(TAG, "getUserOrdersFromServer: Source.SERVER failed (${e.message}), falling back to default source")
+                ordersCollection
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+            }
 
-            val orders = querySnapshot.documents.mapNotNull { doc ->
-                doc.toObject(Order::class.java)?.apply {
-                    if (id.isEmpty()) id = doc.id
-                }
-            }.sortedByDescending { it.createdAtMillis }
-
-            Result.success(orders)
+            val parsedOrders = parseOrders(querySnapshot)
+            Log.d(TAG, "getUserOrdersFromServer: uid=$uid count=${parsedOrders.size}")
+            Result.success(parsedOrders)
         } catch (e: Exception) {
+            Log.e(TAG, "getUserOrdersFromServer error: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -228,12 +254,7 @@ class OrderRepository(
                         }
 
                         if (snapshot != null) {
-                            val orders = snapshot.documents.mapNotNull { doc ->
-                                doc.toObject(Order::class.java)?.apply {
-                                    if (id.isEmpty()) id = doc.id
-                                }
-                            }
-                            trySend(orders)
+                            trySend(parseOrders(snapshot))
                         }
                     }
             } else {
@@ -284,14 +305,9 @@ class OrderRepository(
                 .get(Source.SERVER)
                 .await()
 
-            val orders = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(Order::class.java)?.apply {
-                    if (id.isEmpty()) id = doc.id
-                }
-            }.sortedByDescending { it.createdAtMillis }
-
-            Result.success(orders)
+            Result.success(parseOrders(snapshot))
         } catch (e: Exception) {
+            Log.e(TAG, "getOrdersByStatus error: ${e.message}", e)
             Result.failure(e)
         }
     }

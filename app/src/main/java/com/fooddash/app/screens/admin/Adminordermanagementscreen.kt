@@ -1,12 +1,16 @@
 package com.fooddash.app.screens.admin
 
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fastfood
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -14,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,8 +32,10 @@ import com.fooddash.app.ui.theme.Brown50
 import com.fooddash.app.ui.theme.Brown90
 import com.fooddash.app.ui.theme.Cream20
 import com.fooddash.app.ui.theme.Orange60
+import com.fooddash.app.util.BluetoothPrinterHelper
 import com.fooddash.app.viewmodel.AdminOrderViewModel
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,6 +43,36 @@ fun AdminOrderManagementScreen(
     viewModel: AdminOrderViewModel,
     onTabSelected: (AdminTab) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val printedOrderIds = remember { mutableStateOf(mutableSetOf<String>()) }
+
+    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN SIDE WHEN NEW ORDER ARRIVES ──
+    LaunchedEffect(viewModel.allOrders) {
+        val pendingOrders = viewModel.allOrders.filter {
+            it.status.equals("Order Placed", true) || it.status.equals("Pending", true)
+        }
+        for (order in pendingOrders) {
+            if (!printedOrderIds.value.contains(order.id)) {
+                printedOrderIds.value.add(order.id)
+                coroutineScope.launch {
+                    try {
+                        val printerHelper = BluetoothPrinterHelper(context)
+                        printerHelper.printOrderReceipt(order) { statusMsg ->
+                            Log.d("AutoPrint", statusMsg)
+                        }.onSuccess {
+                            Toast.makeText(context, "Auto-printed receipt for #${order.id.take(8).uppercase()}!", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Log.w("AutoPrint", "Auto-print failed: ${err.message}")
+                        }
+                    } catch (e: Exception) {
+                        Log.e("AutoPrint", "Error: ${e.message}", e)
+                    }
+                }
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             Column(
@@ -121,6 +158,10 @@ fun ModernAdminOrderCard(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val statusOptions = listOf("Order Placed", "Preparing", "Ready For Pickup", "Completed")
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isPrinting by remember { mutableStateOf(false) }
 
     // State with explicit type declaration to avoid compiler inference errors
     var ratingData: Map<String, Any>? by remember { mutableStateOf(null) }
@@ -302,7 +343,7 @@ fun ModernAdminOrderCard(
 
             Spacer(Modifier.height(14.dp))
 
-            // Status Row & Dropdown Menu
+            // Status Row & Print Button & Dropdown Menu
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -331,32 +372,84 @@ fun ModernAdminOrderCard(
                     }
                 }
 
-                Box {
-                    Button(
-                        onClick = { expanded = true },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Admin Print Receipt Button
+                    Surface(
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFF3E0))
+                        color = Color(0xFFE3F2FD),
+                        modifier = Modifier.clickable(enabled = !isPrinting) {
+                            coroutineScope.launch {
+                                isPrinting = true
+                                val printerHelper = BluetoothPrinterHelper(context)
+                                printerHelper.printOrderReceipt(order) { statusMsg ->
+                                    Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
+                                }.onSuccess {
+                                    Toast.makeText(context, "Receipt printed successfully!", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Printing failed", Toast.LENGTH_LONG).show()
+                                }
+                                isPrinting = false
+                            }
+                        }
                     ) {
-                        Text(
-                            text = "Update Status ▼",
-                            fontSize = 12.sp,
-                            color = Orange60,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            if (isPrinting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    color = Color(0xFF1565C0),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Print,
+                                    contentDescription = "Print",
+                                    tint = Color(0xFF1565C0),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isPrinting) "Printing..." else "Print",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1565C0)
+                            )
+                        }
                     }
 
-                    DropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
-                    ) {
-                        statusOptions.forEach { statusOption ->
-                            DropdownMenuItem(
-                                text = { Text(statusOption, fontSize = 13.sp) },
-                                onClick = {
-                                    expanded = false
-                                    onStatusChange(statusOption)
-                                }
+                    Box {
+                        Button(
+                            onClick = { expanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFF3E0))
+                        ) {
+                            Text(
+                                text = "Update Status ▼",
+                                fontSize = 12.sp,
+                                color = Orange60,
+                                fontWeight = FontWeight.Bold
                             )
+                        }
+
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            statusOptions.forEach { statusOption ->
+                                DropdownMenuItem(
+                                    text = { Text(statusOption, fontSize = 13.sp) },
+                                    onClick = {
+                                        expanded = false
+                                        onStatusChange(statusOption)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

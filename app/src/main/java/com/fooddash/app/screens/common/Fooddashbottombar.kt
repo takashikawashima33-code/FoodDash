@@ -2,20 +2,30 @@ package com.fooddash.app.screens.common
 
 import android.util.Log
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +37,8 @@ private const val TAG = "FoodDashDebug"
 
 // Matches the orange in HomeScreen
 private val BrandOrange = Color(0xFFF4820A)
+private val InactiveColor = Color(0xFF4A4A4A)
+private val BadgeColor = Color(0xFFE53935)
 
 enum class BottomTab(val label: String) {
     HOME("Home"),
@@ -37,132 +49,113 @@ enum class BottomTab(val label: String) {
 
 private data class NavItem(
     val tab: BottomTab,
-    val icon: ImageVector
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 private val navItems = listOf(
-    NavItem(BottomTab.HOME,    Icons.Filled.Home),
-    NavItem(BottomTab.ORDERS,  Icons.Filled.ReceiptLong),
-    NavItem(BottomTab.CART,    Icons.Filled.ShoppingCart),
-    NavItem(BottomTab.PROFILE, Icons.Filled.Person),
+    NavItem(BottomTab.HOME,    Icons.Filled.Home,         Icons.Outlined.Home),
+    NavItem(BottomTab.ORDERS,  Icons.Filled.ReceiptLong,  Icons.Outlined.ReceiptLong),
+    NavItem(BottomTab.CART,    Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart),
+    NavItem(BottomTab.PROFILE, Icons.Filled.Person,       Icons.Outlined.Person),
 )
 
 @Composable
 fun FoodDashBottomBar(
-    current: BottomTab,
+    current: BottomTab? = null,
     cartBadgeCount: Int = 0,
     onTabSelected: (BottomTab) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 12.dp,
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Row(
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 12.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .height(62.dp)
         ) {
-            navItems.forEach { item ->
-                val isSelected = current == item.tab
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                navItems.forEach { item ->
+                    val isSelected = current == item.tab
 
-                // Pill background color: orange when selected, transparent otherwise
-                val pillColor by animateColorAsState(
-                    targetValue = if (isSelected) BrandOrange else Color.Transparent,
-                    animationSpec = tween(250, easing = FastOutSlowInEasing),
-                    label = "pill_${item.tab}"
-                )
+                    val itemColor by animateColorAsState(
+                        targetValue = if (isSelected) BrandOrange else InactiveColor,
+                        animationSpec = tween(180),
+                        label = "tab_color_${item.tab}"
+                    )
 
-                // Icon tint: white on orange pill, grey when inactive
-                val iconTint by animateColorAsState(
-                    targetValue = if (isSelected) Color.White
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    animationSpec = tween(200),
-                    label = "tint_${item.tab}"
-                )
-
-                // Label color
-                val labelColor by animateColorAsState(
-                    targetValue = if (isSelected) BrandOrange
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    animationSpec = tween(200),
-                    label = "label_${item.tab}"
-                )
-
-                // Subtle spring scale on tap
-                val scale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.08f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "scale_${item.tab}"
-                )
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .scale(scale)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
-                        ) {
-                            Log.d(TAG, "BottomBar clicked: ${item.tab}")
-                            onTabSelected(item.tab)
-                        }
-                ) {
-                    // Orange rounded pill wrapping the icon
-                    Box(
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(pillColor)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() }
+                            ) {
+                                Log.d(TAG, "BottomBar clicked: ${item.tab}")
+                                onTabSelected(item.tab)
+                            }
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (item.tab == BottomTab.CART && cartBadgeCount > 0) {
-                                    Badge(
-                                        containerColor = Color.Red,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(
-                                            text = if (cartBadgeCount > 9) "9+"
-                                            else cartBadgeCount.toString(),
-                                            fontSize = 9.sp
-                                        )
-                                    }
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.tab.label,
+                                tint = itemColor,
+                                modifier = Modifier
+                                    .padding(top = 2.dp, end = 2.dp)
+                                    .size(23.dp)
+                            )
+
+                            if (item.tab == BottomTab.CART && cartBadgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = 5.dp, y = (-2).dp)
+                                        .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
+                                        .background(BadgeColor, CircleShape)
+                                        .padding(horizontal = 3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (cartBadgeCount > 99) "99+" else cartBadgeCount.toString(),
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.tab.label,
-                                tint = iconTint,
-                                modifier = Modifier.size(22.dp)
-                            )
                         }
+
+                        Spacer(modifier = Modifier.height(3.dp))
+
+                        Text(
+                            text = item.tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = itemColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-
-                    Spacer(Modifier.height(3.dp))
-
-                    // Label always visible — orange when active, grey when not
-                    Text(
-                        text = item.tab.label,
-                        fontSize = 10.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = labelColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

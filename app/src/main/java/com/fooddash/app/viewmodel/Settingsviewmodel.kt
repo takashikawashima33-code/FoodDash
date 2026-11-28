@@ -48,7 +48,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadPreferences() {
-        // Load theme from SharedPreferences so MainActivity listens synchronously
         val savedTheme = themePrefs.getString("theme_preference", "System Default") ?: "System Default"
         selectedTheme = savedTheme
 
@@ -60,7 +59,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         darkModeEnabled = (mode == AppCompatDelegate.MODE_NIGHT_YES)
         AppCompatDelegate.setDefaultNightMode(mode)
 
-        // Load other non-theme settings from DataStore
         viewModelScope.launch {
             notificationsEnabled = dataStore.notifMenuFlow.first()
             orderRemindersEnabled = dataStore.notifOrderFlow.first()
@@ -99,19 +97,43 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         setTheme(nextTheme)
     }
 
+    fun clearProfileState() {
+        fullName = ""
+        phone = ""
+        profilePhotoUrl = null
+        errorMessage = null
+        successMessage = null
+    }
+
     fun loadUserProfile() {
+        val currentUser = FirebaseAuth.getInstance().currentUser
+        if (currentUser == null) {
+            clearProfileState()
+            return
+        }
+
+        // Seed immediately from FirebaseAuth displayName while Firestore loads
+        if (!currentUser.displayName.isNullOrBlank()) {
+            fullName = currentUser.displayName!!.trim()
+        }
+
         viewModelScope.launch {
             isLoading = true
             errorMessage = null
             try {
                 val data = repository.getUserProfile()
-                fullName = data["fullName"] as? String ?: FirebaseAuth.getInstance().currentUser?.displayName.orEmpty()
-                phone = data["phone"] as? String ?: ""
-                profilePhotoUrl = data["profilePhotoUrl"] as? String ?: FirebaseAuth.getInstance().currentUser?.photoUrl?.toString()
+                val firestoreName = (data["fullName"] as? String)?.trim()
+                fullName = if (!firestoreName.isNullOrBlank()) {
+                    firestoreName
+                } else {
+                    FirebaseAuth.getInstance().currentUser?.displayName?.trim().orEmpty()
+                }
+                phone = (data["phone"] as? String).orEmpty()
+                profilePhotoUrl = (data["profilePhotoUrl"] as? String)
+                    ?: FirebaseAuth.getInstance().currentUser?.photoUrl?.toString()
             } catch (e: Exception) {
-                // Fallback to Firebase Auth user data if repository data fails
                 val user = FirebaseAuth.getInstance().currentUser
-                fullName = user?.displayName.orEmpty()
+                fullName = user?.displayName?.trim().orEmpty()
                 profilePhotoUrl = user?.photoUrl?.toString()
                 if (!e.localizedMessage.orEmpty().contains("Object does not exist")) {
                     errorMessage = e.localizedMessage
@@ -123,16 +145,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateProfile(newUri: Uri?, onSuccess: () -> Unit) {
+        val cleanName = fullName.trim()
+        fullName = cleanName
+
         viewModelScope.launch {
             isLoading = true
             errorMessage = null
             successMessage = null
             try {
-                // 1. Update Firebase Auth Profile directly so UI components checking FirebaseAuth.currentUser update instantly
                 val user = FirebaseAuth.getInstance().currentUser
                 if (user != null) {
                     val profileUpdates = UserProfileChangeRequest.Builder()
-                        .setDisplayName(fullName)
+                        .setDisplayName(cleanName)
                         .apply {
                             if (newUri != null) {
                                 setPhotoUri(newUri)
@@ -142,8 +166,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     user.updateProfile(profileUpdates).await()
                 }
 
-                // 2. Update via Repository (Firestore / Storage)
-                val result = repository.updateProfile(fullName, phone, newUri)
+                val result = repository.updateProfile(cleanName, phone.trim(), newUri)
                 isLoading = false
                 result.onSuccess {
                     successMessage = "Profile updated successfully!"

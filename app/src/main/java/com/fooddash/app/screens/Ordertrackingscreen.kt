@@ -1,5 +1,6 @@
 package com.fooddash.app.screens
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,12 +17,15 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fooddash.app.ui.theme.*
@@ -29,6 +33,61 @@ import com.fooddash.app.viewmodel.OrderTrackingViewModel
 import java.util.Locale
 
 private val statusSteps = listOf("Order Placed", "Preparing", "Ready For Pickup", "Completed")
+
+@Composable
+private fun WavingDotsIndicator(
+    modifier: Modifier = Modifier,
+    dotSize: Dp = 6.dp,
+    dotColor: Color = Color.White,
+    dotCount: Int = 3
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "waving_dots")
+
+    val offsets = List(dotCount) { index ->
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = -7f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 380,
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(index * 130)
+            ),
+            label = "dot_offset_$index"
+        )
+    }
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        offsets.forEach { offset ->
+            Box(
+                modifier = Modifier
+                    .offset(y = offset.value.dp)
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
+    }
+}
+
+private fun getEstimatedPickupTime(status: String, defaultLabel: String): String {
+    val norm = status.trim().lowercase(Locale.ROOT).replace("_", " ")
+    return when {
+        norm.contains("ready") -> "Pickup your Order"
+        norm.contains("preparing") || norm.contains("in progress") -> "10 mins"
+        norm.contains("placed") || norm.contains("pending") -> "15 mins"
+        norm.contains("completed") || norm.contains("delivered") -> "Completed"
+        else -> defaultLabel.ifBlank { "15 mins" }
+            .replace("ASAP (15-20 mins)", "15 mins")
+            .replace("15-20 mins", "15 mins")
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +152,9 @@ fun OrderTrackingScreen(
             return@Scaffold
         }
 
+        val currentStatus = order.displayStatus
+        val pickupTimeDisplay = getEstimatedPickupTime(currentStatus, order.pickupTimeLabel)
+
         Column(
             modifier = Modifier
                 .padding(padding)
@@ -126,18 +188,26 @@ fun OrderTrackingScreen(
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text(
-                            text = "Estimated Pickup Time",
+                            text = if (pickupTimeDisplay == "Pickup your Order" || pickupTimeDisplay == "Completed") "Order Status" else "Estimated Pickup Time",
                             color = Color.White.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = order.pickupTimeLabel.ifBlank { "15-20 mins" },
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = pickupTimeDisplay,
+                                fontSize = if (pickupTimeDisplay.length > 15) 18.sp else 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            if (pickupTimeDisplay != "Pickup your Order" && pickupTimeDisplay != "Completed") {
+                                WavingDotsIndicator()
+                            }
+                        }
                     }
                 }
             }
@@ -262,9 +332,20 @@ fun OrderTrackingScreen(
                             )
 
                             if (isCurrent) {
+                                val infinitePulse = rememberInfiniteTransition(label = "current_step_pulse")
+                                val stepScale by infinitePulse.animateFloat(
+                                    initialValue = 0.95f,
+                                    targetValue = 1.05f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(800, easing = FastOutSlowInEasing),
+                                        repeatMode = RepeatMode.Reverse
+                                    ),
+                                    label = "step_scale"
+                                )
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFFFF3E0)
+                                    color = Color(0xFFFFF3E0),
+                                    modifier = Modifier.scale(stepScale)
                                 ) {
                                     Text(
                                         text = "In Progress",

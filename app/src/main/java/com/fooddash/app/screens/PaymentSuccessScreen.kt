@@ -1,5 +1,6 @@
 package com.fooddash.app.screens
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,15 +11,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fooddash.app.ui.theme.*
+import kotlinx.coroutines.delay
 
 private val HeaderYellow = Color(0xFFF5CB58)
 private val AccentOrangeRed = Color(0xFFE95322)
@@ -37,7 +40,6 @@ fun PaymentSuccessScreen(
     onTrackOrderClick: () -> Unit,
     onHomeClick: () -> Unit
 ) {
-    // Consistent ID formatting matching user tracking and admin screens (#ORD-XXXXXX or full uppercase ID)
     val displayId = if (orderId.startsWith("ORD-", ignoreCase = true)) {
         "#${orderId.uppercase()}"
     } else if (orderId.length >= 6) {
@@ -50,9 +52,9 @@ fun PaymentSuccessScreen(
         containerColor = HeaderYellow,
         bottomBar = {
             Surface(
-                color = Color.White,
-                shadowElevation = 12.dp,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = SheetOffWhite,
+                shadowElevation = 0.dp,
+                shape = RoundedCornerShape(0.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -128,17 +130,47 @@ fun PaymentSuccessScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    var animatedScale by remember { mutableFloatStateOf(0f) }
+                    val scaleAnim by animateFloatAsState(
+                        targetValue = animatedScale,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessLow
+                        ),
+                        label = "success_scale"
+                    )
+
+                    val infiniteTransition = rememberInfiniteTransition(label = "pulse_ring")
+                    val ringScale by infiniteTransition.animateFloat(
+                        initialValue = 1f,
+                        targetValue = 1.12f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(1100, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "ring_scale"
+                    )
+
+                    LaunchedEffect(Unit) {
+                        delay(120)
+                        animatedScale = 1f
+                    }
+
                     Surface(
                         shape = CircleShape,
                         color = SoftCreamBadge,
                         border = BorderStroke(2.dp, AccentOrangeRed.copy(alpha = 0.25f)),
-                        modifier = Modifier.size(84.dp)
+                        modifier = Modifier
+                            .scale(scaleAnim * ringScale)
+                            .size(84.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Surface(
                                 shape = CircleShape,
                                 color = AccentOrangeRed,
-                                modifier = Modifier.size(64.dp)
+                                modifier = Modifier
+                                    .scale(scaleAnim)
+                                    .size(64.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(

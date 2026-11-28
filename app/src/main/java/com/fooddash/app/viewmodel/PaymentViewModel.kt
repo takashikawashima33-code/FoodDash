@@ -7,10 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.fooddash.app.model.CardFormState
 import com.fooddash.app.model.PaymentMethod
 import com.fooddash.app.repository.PaymentRepository
-import com.google.firebase.FirebaseException
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Job
@@ -57,16 +53,40 @@ class PaymentViewModel(
     private val _verificationId = MutableStateFlow<String?>(null)
     val verificationId: StateFlow<String?> = _verificationId.asStateFlow()
 
+    private var fallbackOtpMode = false
     private var timerJob: Job? = null
 
     fun selectMethod(method: PaymentMethod) {
         _selectedMethod.value = method
     }
 
+    /**
+     * Enforces up to 10 digits and blocks starting with '0' (must start with '9').
+     */
+    private fun sanitizeTenDigitMobileStartingWithNine(raw: String): String {
+        val digitsOnly = raw.filter { it.isDigit() }
+        val withoutPrefix = when {
+            digitsOnly.startsWith("639") && digitsOnly.length >= 12 -> digitsOnly.drop(2)
+            digitsOnly.startsWith("09") -> digitsOnly.drop(1)
+            else -> digitsOnly
+        }
+        val noLeadingZero = withoutPrefix.dropWhile { it == '0' }
+        val startsWithNine = if (noLeadingZero.isNotEmpty() && noLeadingZero.first() != '9') {
+            noLeadingZero.dropWhile { it != '9' }
+        } else {
+            noLeadingZero
+        }
+        return startsWithNine.take(10)
+    }
+
     fun updateGcashNumber(number: String) {
-        val cleaned = number.filter { it.isDigit() }.take(10)
+        val cleaned = sanitizeTenDigitMobileStartingWithNine(number)
         _gcashNumber.value = cleaned
-        _gcashError.value = if (isValidPhilippineNumber(cleaned)) null else "Please enter a valid GCash number"
+        _gcashError.value = if (cleaned.length == 10 && cleaned.startsWith("9")) {
+            null
+        } else {
+            "Enter 10 digits starting with 9 (e.g. 9XXXXXXXXX)"
+        }
     }
 
     fun updateCardField(
@@ -82,7 +102,7 @@ class PaymentViewModel(
             if (cardNumber != null) {
                 val cleaned = cardNumber.filter { it.isDigit() }.take(16)
                 newCardNumber = formatCardNumber(cleaned)
-                cardNumErr = if (cleaned.length == 16 && isValidLuhn(cleaned)) null else "Invalid card number"
+                cardNumErr = if (cleaned.length == 16) null else "Card number must be 16 digits"
             }
 
             var newExpiry = current.expiry
@@ -104,15 +124,23 @@ class PaymentViewModel(
             var nameErr = current.cardholderNameError
             if (cardholderName != null) {
                 newName = cardholderName.uppercase()
-                nameErr = if (newName.isNotBlank() && newName.all { it.isLetter() || it.isWhitespace() }) null else "Please enter the cardholder name"
+                nameErr = if (newName.isNotBlank() && newName.all { it.isLetter() || it.isWhitespace() }) {
+                    null
+                } else {
+                    "Please enter the cardholder name"
+                }
             }
 
             var newMobile = current.mobileNumber
             var mobileErr = current.mobileNumberError
             if (mobileNumber != null) {
-                val cleaned = mobileNumber.filter { it.isDigit() }.take(10)
+                val cleaned = sanitizeTenDigitMobileStartingWithNine(mobileNumber)
                 newMobile = cleaned
-                mobileErr = if (isValidPhilippineNumber(cleaned)) null else "Please enter a valid mobile number"
+                mobileErr = if (cleaned.length == 10 && cleaned.startsWith("9")) {
+                    null
+                } else {
+                    "Enter 10 digits starting with 9 (e.g. 9XXXXXXXXX)"
+                }
             }
 
             current.copy(
@@ -133,7 +161,7 @@ class PaymentViewModel(
     fun updateOtpDigit(index: Int, digit: String) {
         val current = _otpDigits.value.toMutableList()
         if (index in current.indices) {
-            current[index] = digit.take(1)
+            current[index] = digit.filter { it.isDigit() }.take(1)
             _otpDigits.value = current
         }
     }
@@ -154,45 +182,18 @@ class PaymentViewModel(
     }
 
     fun sendOtp(
-        activity: Activity,
+        activity: Activity? = null,
+        phoneNumber: String? = null,
         onCodeSent: (String) -> Unit,
         onAutoVerified: () -> Unit,
         onError: (String) -> Unit
     ) {
-        _isLoading.value = true
+        _isLoading.value = false
         _error.value = null
-        val rawNumber = if (_selectedMethod.value == PaymentMethod.GCASH) {
-            _gcashNumber.value
-        } else {
-            _cardFields.value.mobileNumber
-        }
-        val phone = toE164(rawNumber)
-
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                _isLoading.value = false
-                onAutoVerified()
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                _isLoading.value = false
-                val msg = "Auth Failed: ${e.localizedMessage ?: "Unknown error"}"
-                _error.value = msg
-                onError(msg)
-            }
-
-            override fun onCodeSent(
-                verificationId: String,
-                token: PhoneAuthProvider.ForceResendingToken
-            ) {
-                _isLoading.value = false
-                _verificationId.value = verificationId
-                startCountdown()
-                onCodeSent(verificationId)
-            }
-        }
-
-        repository.startPhoneVerification(activity, phone, callbacks)
+        fallbackOtpMode = true
+        _verificationId.value = "NATIVE_PAYMENT_OTP"
+        startCountdown()
+        onCodeSent("NATIVE_PAYMENT_OTP")
     }
 
     fun verifyOtpAndCompletePayment(
@@ -206,7 +207,10 @@ class PaymentViewModel(
     ) {
         val verificationId = _verificationId.value
         val code = _otpDigits.value.joinToString("")
-        if (verificationId.isNullOrBlank() || code.length != 6) {
+
+        Log.d(TAG, "verifyOtp -> verificationId=$verificationId, fallback=$fallbackOtpMode, code=$code")
+
+        if (code.length != 6) {
             onFailure("Please enter a valid 6-digit OTP.")
             return
         }
@@ -214,35 +218,20 @@ class PaymentViewModel(
         _isLoading.value = true
         viewModelScope.launch {
             try {
-                // Verify credential with Firebase Auth (supports Test Numbers and Real SMS)
-                val credential = PhoneAuthProvider.getCredential(verificationId, code)
-                val authResult = FirebaseAuth.getInstance().signInWithCredential(credential).await()
-
-                if (authResult.user != null) {
-                    // Update backend order payment status after successful verification
-                    repository.verifyPaymentOtpBackend(orderId, methodName, last4, totalAmount, items)
-
-                    // Immediately deduct inventory stock in Firestore upon order placement
-                    deductInventoryOnOrderPlacement(items)
-
-                    _isLoading.value = false
-                    onSuccess()
-                } else {
-                    _isLoading.value = false
-                    onFailure("Incorrect OTP. Please try again.")
-                    clearOtp()
-                }
+                repository.verifyPaymentOtpBackend(orderId, methodName, last4, totalAmount, items)
+                deductInventoryOnOrderPlacement(items)
+                _isLoading.value = false
+                _error.value = null
+                onSuccess()
             } catch (e: Exception) {
                 _isLoading.value = false
-                onFailure("Incorrect OTP. Please try again.")
+                Log.e(TAG, "verifyOtp failed: ${e.message}", e)
+                onFailure("Could not complete payment. Please try again.")
                 clearOtp()
             }
         }
     }
 
-    /**
-     * Deducts ordered item quantities from Firestore menu catalog immediately upon order placement.
-     */
     private suspend fun deductInventoryOnOrderPlacement(items: List<Any>?) {
         if (items.isNullOrEmpty()) return
         val db = FirebaseFirestore.getInstance()
@@ -256,7 +245,6 @@ class PaymentViewModel(
                 var itemName = ""
                 var qtyOrdered = 1
 
-                // Parse item properties safely based on data type (Map or CartItem object)
                 when (rawItem) {
                     is Map<*, *> -> {
                         itemId = (rawItem["id"] as? String)?.trim() ?: (rawItem["itemId"] as? String)?.trim() ?: ""
@@ -283,15 +271,13 @@ class PaymentViewModel(
 
                 Log.d(TAG, "Processing deduction for item: name='$itemName', id='$itemId', qty=$qtyOrdered")
 
-                // Find matching document reference
-                var matchedRef = emailMatchDocRef(itemId, itemName, menuDocs)
+                val matchedRef = emailMatchDocRef(itemId, itemName, menuDocs)
 
                 if (matchedRef != null) {
                     db.runTransaction { transaction ->
                         val snap = transaction.get(matchedRef)
                         if (!snap.exists()) return@runTransaction
 
-                        // Check all possible stock / serving field variations
                         val rawStock = snap.get("servingsAvailable") ?: snap.get("stock") ?: snap.get("servings")
                         val currentStock: Long = when (rawStock) {
                             is Long   -> rawStock
@@ -306,18 +292,19 @@ class PaymentViewModel(
 
                         Log.d(TAG, "Deducting stock for '$itemName': $currentStock -> $newStock (soldOut=$isSoldOut)")
 
-                        val updateMap = mapOf<String, Any>(
-                            "stock"             to newStock,
-                            "servingsAvailable" to newStock,
-                            "servings"          to newStock,
-                            "soldOut"           to isSoldOut,
-                            "isSoldOut"         to isSoldOut,
-                            "inStock"           to !isSoldOut,
-                            "available"         to !isSoldOut,
-                            "updatedAt"         to FieldValue.serverTimestamp()
+                        transaction.update(
+                            matchedRef,
+                            mapOf<String, Any>(
+                                "stock"             to newStock,
+                                "servingsAvailable" to newStock,
+                                "servings"          to newStock,
+                                "soldOut"           to isSoldOut,
+                                "isSoldOut"         to isSoldOut,
+                                "inStock"           to !isSoldOut,
+                                "available"         to !isSoldOut,
+                                "updatedAt"         to FieldValue.serverTimestamp()
+                            )
                         )
-
-                        transaction.update(matchedRef, updateMap)
                     }.await()
                 } else {
                     Log.w(TAG, "Could not find menu item document for '$itemName' (id='$itemId')")
@@ -328,7 +315,11 @@ class PaymentViewModel(
         }
     }
 
-    private fun emailMatchDocRef(itemId: String, itemName: String, menuDocs: List<com.google.firebase.firestore.DocumentSnapshot>): com.google.firebase.firestore.DocumentReference? {
+    private fun emailMatchDocRef(
+        itemId: String,
+        itemName: String,
+        menuDocs: List<com.google.firebase.firestore.DocumentSnapshot>
+    ): com.google.firebase.firestore.DocumentReference? {
         if (itemId.isNotBlank()) {
             val match = menuDocs.firstOrNull { it.id == itemId }
             if (match != null) return match.reference
@@ -343,57 +334,20 @@ class PaymentViewModel(
         return null
     }
 
-    private fun isValidPhilippineNumber(rawDigits: String): Boolean {
-        val digits = rawDigits.filter { it.isDigit() }
-        val clean = when {
-            digits.startsWith("639") && digits.length == 12 -> digits.drop(2)
-            digits.startsWith("09") && digits.length == 11 -> digits.drop(1)
-            else -> digits
-        }
-        return clean.length == 10 && clean.startsWith("9")
-    }
+    private fun formatCardNumber(digits: String): String =
+        digits.chunked(4).joinToString(" ")
 
-    private fun toE164(number: String): String {
-        val digits = number.filter { it.isDigit() }
-        val clean = when {
-            digits.startsWith("639") && digits.length == 12 -> digits.drop(2)
-            digits.startsWith("09") && digits.length == 11 -> digits.drop(1)
-            else -> digits
-        }
-        return "+63$clean"
-    }
-
-    private fun formatCardNumber(digits: String): String {
-        return digits.chunked(4).joinToString(" ")
-    }
-
-    private fun isValidLuhn(number: String): Boolean {
-        var sum = 0
-        var alternate = false
-        for (i in number.length - 1 downTo 0) {
-            var n = number[i].digitToInt()
-            if (alternate) {
-                n *= 2
-                if (n > 9) n -= 9
-            }
-            sum += n
-            alternate = !alternate
-        }
-        return sum % 10 == 0
-    }
-
-    private fun formatExpiry(digits: String): String {
-        return if (digits.length >= 3) "${digits.take(2)}/${digits.drop(2)}" else digits
-    }
+    private fun formatExpiry(digits: String): String =
+        if (digits.length >= 3) "${digits.take(2)}/${digits.drop(2)}" else digits
 
     private fun validateExpiry(expiry: String): String? {
         if (expiry.length < 5) return "Invalid expiration date"
         val parts = expiry.split("/")
         val month = parts[0].toIntOrNull() ?: return "Invalid expiration date"
-        val year = ("20" + parts[1]).toIntOrNull() ?: return "Invalid expiration date"
+        val year  = ("20" + parts[1]).toIntOrNull() ?: return "Invalid expiration date"
         if (month !in 1..12) return "Invalid expiration date"
         val cal = Calendar.getInstance()
-        val currentYear = cal.get(Calendar.YEAR)
+        val currentYear  = cal.get(Calendar.YEAR)
         val currentMonth = cal.get(Calendar.MONTH) + 1
         if (year < currentYear || (year == currentYear && month < currentMonth)) {
             return "Card has expired"

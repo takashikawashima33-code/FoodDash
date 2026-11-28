@@ -1,7 +1,7 @@
 package com.fooddash.app.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +42,13 @@ private val TextDarkBrown = Color(0xFF391713)
 private val SheetOffWhite = Color(0xFFF8F8F8)
 private val MutedTextGray = Color(0xFF6B6B6B)
 private val DividerWarm = Color(0xFFF2D8C8)
+private val SoftCreamBadge = Color(0xFFFFF3E0)
+
+private enum class RiceOption(val label: String, val extraPrice: Double) {
+    NONE("No Extra Rice", 0.0),
+    RICE("Rice", 15.0),
+    FRIED_RICE("Fried Rice", 20.0)
+}
 
 @Composable
 fun FoodDetailsScreen(
@@ -56,7 +63,13 @@ fun FoodDetailsScreen(
     val maxStock = item.servingsAvailable ?: item.stock ?: 0
     val isAvailable = item.inStock && maxStock > 0
 
+    val supportsRiceAddon = remember(item.category) {
+        item.category.equals("Meals", ignoreCase = true) ||
+                item.category.equals("Vegan", ignoreCase = true)
+    }
+
     var quantity by remember { mutableIntStateOf(1) }
+    var selectedRice by remember { mutableStateOf(RiceOption.NONE) }
     var specialRequest by remember { mutableStateOf("") }
 
     LaunchedEffect(maxStock) {
@@ -65,20 +78,23 @@ fun FoodDetailsScreen(
         }
     }
 
-    val totalPrice = item.price * quantity
+    LaunchedEffect(supportsRiceAddon) {
+        if (!supportsRiceAddon) {
+            selectedRice = RiceOption.NONE
+        }
+    }
+
+    val activeRiceAddon = if (supportsRiceAddon) selectedRice else RiceOption.NONE
+    val unitPrice = item.price + activeRiceAddon.extraPrice
+    val totalPrice = unitPrice * quantity
 
     Scaffold(
         containerColor = HeaderYellow,
         bottomBar = {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = SheetOffWhite,
                 shadowElevation = 0.dp,
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                modifier = Modifier.border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                    RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                )
+                shape = RoundedCornerShape(0.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -88,7 +104,15 @@ fun FoodDetailsScreen(
                 ) {
                     Button(
                         onClick = {
-                            cartViewModel.addToCart(item, quantity, specialRequest.trim())
+                            val trimmedNote = specialRequest.trim()
+                            val combinedNote = if (activeRiceAddon != RiceOption.NONE) {
+                                val addonTag = "Add-on: ${activeRiceAddon.label}"
+                                if (trimmedNote.isBlank()) addonTag else "$addonTag | $trimmedNote"
+                            } else {
+                                trimmedNote
+                            }
+                            val pricedItem = item.copy(price = unitPrice)
+                            cartViewModel.addToCart(pricedItem, quantity, combinedNote)
                             onAddedToCart()
                         },
                         enabled = isAvailable,
@@ -109,7 +133,7 @@ fun FoodDetailsScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = if (isAvailable) "Add to Cart - \u20b1${totalPrice.toInt()}" else "Sold Out",
+                            text = if (isAvailable) "Add to Cart - ₱${totalPrice.toInt()}" else "Sold Out",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -242,7 +266,7 @@ fun FoodDetailsScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 22.dp)
                 ) {
-                    // Hero Food Image with allowHardware(false) for API 28 stability
+                    // Hero Food Image
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -293,7 +317,7 @@ fun FoodDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "\u20b1${totalPrice.toInt()}",
+                            text = "₱${totalPrice.toInt()}",
                             fontSize = 24.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = AccentOrangeRed
@@ -366,6 +390,81 @@ fun FoodDetailsScreen(
                         lineHeight = 18.sp,
                         color = MutedTextGray
                     )
+
+                    // Additional Rice / Fried Rice (Meals & Vegan only)
+                    if (supportsRiceAddon) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = "Additional Rice",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDarkBrown,
+                            modifier = Modifier.padding(start = 2.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RiceOption.entries.forEach { option ->
+                                val isSelected = selectedRice == option
+                                val priceLabel = if (option.extraPrice <= 0.0) {
+                                    "Free"
+                                } else {
+                                    "+₱${option.extraPrice.toInt()}"
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) SoftCreamBadge else Color.White,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) AccentOrangeRed else DividerWarm
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(enabled = isAvailable) {
+                                            selectedRice = option
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                onClick = if (isAvailable) {
+                                                    { selectedRice = option }
+                                                } else null,
+                                                enabled = isAvailable,
+                                                colors = RadioButtonDefaults.colors(
+                                                    selectedColor = AccentOrangeRed,
+                                                    unselectedColor = MutedTextGray
+                                                )
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = option.label,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = TextDarkBrown
+                                            )
+                                        }
+
+                                        Text(
+                                            text = priceLabel,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) AccentOrangeRed else MutedTextGray
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(20.dp))
 

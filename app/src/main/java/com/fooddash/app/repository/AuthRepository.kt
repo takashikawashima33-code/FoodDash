@@ -2,6 +2,7 @@ package com.fooddash.app.repository
 
 import com.fooddash.app.model.UserProfile
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 
@@ -13,7 +14,20 @@ class AuthRepository(
 
     suspend fun login(email: String, password: String): Result<Unit> {
         return try {
-            auth.signInWithEmailAndPassword(email.trim(), password).await()
+            val result = auth.signInWithEmailAndPassword(email.trim(), password).await()
+            val user = result.user
+
+            // Sync FirebaseAuth displayName from Firestore if it isn't set yet
+            if (user != null && user.displayName.isNullOrBlank()) {
+                val doc = firestore.collection("users").document(user.uid).get().await()
+                val savedName = doc.getString("fullName")
+                if (!savedName.isNullOrBlank()) {
+                    user.updateProfile(
+                        userProfileChangeRequest { displayName = savedName.trim() }
+                    ).await()
+                }
+            }
+
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -28,8 +42,18 @@ class AuthRepository(
         passcode: String? = null
     ): Result<Unit> {
         return try {
-            val result = auth.createUserWithEmailAndPassword(email.trim(), password).await()
-            val uid = result.user?.uid ?: throw IllegalStateException("No UID returned")
+            val cleanName = fullName.trim()
+            val cleanEmail = email.trim()
+
+            val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val firebaseUser = result.user ?: throw IllegalStateException("No UID returned")
+            val uid = firebaseUser.uid
+
+            // Save registered name to FirebaseAuth profile so currentUser.displayName is always set
+            val profileUpdates = userProfileChangeRequest {
+                displayName = cleanName
+            }
+            firebaseUser.updateProfile(profileUpdates).await()
 
             val isAdmin = role == "Admin"
             val isMainAdminPasscode = passcode == "FOODDASH2026"
@@ -40,8 +64,8 @@ class AuthRepository(
 
             val userMap = hashMapOf(
                 "uid" to uid,
-                "fullName" to fullName,
-                "email" to email.trim(),
+                "fullName" to cleanName,
+                "email" to cleanEmail,
                 "role" to role,
                 "isApproved" to autoApprove,
                 "approved" to autoApprove,
@@ -49,11 +73,6 @@ class AuthRepository(
             )
 
             firestore.collection("users").document(uid).set(userMap).await()
-
-            // Only send standard email verification to Customers
-            if (!isAdmin) {
-                result.user?.sendEmailVerification()?.await()
-            }
 
             Result.success(Unit)
         } catch (e: Exception) {
@@ -127,21 +146,13 @@ class AuthRepository(
         }
     }
 
-    suspend fun resendVerificationEmail(): Result<Unit> {
-        return try {
-            auth.currentUser?.sendEmailVerification()?.await()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
     suspend fun isEmailVerified(): Boolean {
+        val user = auth.currentUser ?: return false
         return try {
-            auth.currentUser?.reload()?.await()
+            user.reload().await()
             auth.currentUser?.isEmailVerified == true
-        } catch (e: Exception) {
-            false
+        } catch (_: Exception) {
+            auth.currentUser?.isEmailVerified == true || user.isEmailVerified
         }
     }
 
@@ -153,6 +164,17 @@ class AuthRepository(
                 .getString("role") ?: "Customer"
         } catch (e: Exception) {
             "Customer"
+        }
+    }
+
+    /** Fetches the signed-in user's full profile from Firestore. */
+    suspend fun getCurrentUserProfile(): UserProfile? {
+        return try {
+            val uid = auth.currentUser?.uid ?: return null
+            firestore.collection("users").document(uid).get().await()
+                .toObject(UserProfile::class.java)
+        } catch (e: Exception) {
+            null
         }
     }
 

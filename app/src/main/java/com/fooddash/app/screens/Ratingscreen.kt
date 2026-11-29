@@ -17,19 +17,21 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.fooddash.app.viewmodel.OrderTrackingViewModel
 import com.fooddash.app.viewmodel.RatingViewModel
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,8 +43,32 @@ fun RatingScreen(
     onSubmitted: () -> Unit
 ) {
     LaunchedEffect(orderId) { orderTrackingViewModel.track(orderId) }
-    val itemName = orderTrackingViewModel.order?.items?.firstOrNull()?.name ?: "Your Order"
+    val firstItem = orderTrackingViewModel.order?.displayItems?.firstOrNull()
+    val itemName = firstItem?.name ?: "Your Order"
     val viewModel = ratingViewModel
+
+    var itemImageUrl by remember { mutableStateOf("") }
+    LaunchedEffect(orderTrackingViewModel.order) {
+        val item = orderTrackingViewModel.order?.displayItems?.firstOrNull()
+        if (item != null) {
+            try {
+                val db = FirebaseFirestore.getInstance()
+                if (item.itemId.isNotBlank()) {
+                    val doc = db.collection("menuItems").document(item.itemId).get().await()
+                    if (doc.exists()) {
+                        itemImageUrl = doc.getString("imageUrl").orEmpty()
+                    }
+                }
+                if (itemImageUrl.isBlank() && item.name.isNotBlank()) {
+                    val snap = db.collection("menuItems").get().await()
+                    val match = snap.documents.firstOrNull { it.getString("name").orEmpty().equals(item.name, true) }
+                    if (match != null) {
+                        itemImageUrl = match.getString("imageUrl").orEmpty()
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -72,7 +98,16 @@ fun RatingScreen(
                             .background(Color(0xFFE0E0E0)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Filled.BrokenImage, contentDescription = null, tint = Color.Gray)
+                        if (itemImageUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = itemImageUrl,
+                                contentDescription = itemName,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Icon(Icons.Filled.BrokenImage, contentDescription = null, tint = Color.Gray)
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(itemName, fontWeight = FontWeight.Medium)

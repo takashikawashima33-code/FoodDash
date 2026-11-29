@@ -1,5 +1,6 @@
 package com.fooddash.app.screens.admin
 
+import android.content.Context
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -37,6 +38,16 @@ import com.fooddash.app.viewmodel.AdminOrderViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
+private fun isOrderAlreadyPrinted(context: Context, orderId: String): Boolean {
+    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
+    return prefs.getBoolean("printed_$orderId", false)
+}
+
+private fun markOrderAsPrinted(context: Context, orderId: String) {
+    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("printed_$orderId", true).apply()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminOrderManagementScreen(
@@ -45,29 +56,29 @@ fun AdminOrderManagementScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val printedOrderIds = remember { mutableStateOf(mutableSetOf<String>()) }
 
-    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN SIDE WHEN NEW ORDER ARRIVES ──
+    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN SIDE FOR BRAND NEW ORDERS ONLY ──
     LaunchedEffect(viewModel.allOrders) {
-        val pendingOrders = viewModel.allOrders.filter {
-            it.status.equals("Order Placed", true) || it.status.equals("Pending", true)
+        val now = System.currentTimeMillis()
+        val brandNewOrders = viewModel.allOrders.filter { order ->
+            val isPendingStatus = order.status.equals("Order Placed", true) || order.status.equals("Pending", true)
+            val isNew = (now - order.createdAtMillis) < 120_000L // Created within the last 2 minutes
+            val notPrinted = !isOrderAlreadyPrinted(context, order.id)
+            isPendingStatus && isNew && notPrinted
         }
-        for (order in pendingOrders) {
-            if (!printedOrderIds.value.contains(order.id)) {
-                printedOrderIds.value.add(order.id)
-                coroutineScope.launch {
-                    try {
-                        val printerHelper = BluetoothPrinterHelper(context)
-                        printerHelper.printOrderReceipt(order) { statusMsg ->
-                            Log.d("AutoPrint", statusMsg)
-                        }.onSuccess {
-                            Toast.makeText(context, "Auto-printed receipt for #${order.id.take(8).uppercase()}!", Toast.LENGTH_SHORT).show()
-                        }.onFailure { err ->
-                            Log.w("AutoPrint", "Auto-print failed: ${err.message}")
-                        }
-                    } catch (e: Exception) {
-                        Log.e("AutoPrint", "Error: ${e.message}", e)
+
+        for (order in brandNewOrders) {
+            markOrderAsPrinted(context, order.id)
+            coroutineScope.launch {
+                try {
+                    val printerHelper = BluetoothPrinterHelper(context)
+                    printerHelper.printOrderReceipt(order) { statusMsg ->
+                        Log.d("AutoPrint", statusMsg)
+                    }.onSuccess {
+                        Toast.makeText(context, "Auto-printed new order #${order.id.take(8).uppercase()}", Toast.LENGTH_SHORT).show()
                     }
+                } catch (e: Exception) {
+                    Log.e("AutoPrint", "Error: ${e.message}", e)
                 }
             }
         }

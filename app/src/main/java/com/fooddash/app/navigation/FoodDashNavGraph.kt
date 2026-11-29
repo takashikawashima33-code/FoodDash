@@ -710,7 +710,14 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 viewModel = notificationsViewModel,
                 cartViewModel = cartViewModel,
                 onBack = { navController.popBackStack() },
-                onTabSelected = { tab -> navigateToTab(tab) }
+                onTabSelected = { tab -> navigateToTab(tab) },
+                onNotificationClick = { orderId ->
+                    if (orderId.isNotBlank()) {
+                        navController.navigate(Routes.orderTracking(orderId))
+                    } else {
+                        navController.navigate(Routes.ORDERS)
+                    }
+                }
             )
         }
 

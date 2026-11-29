@@ -16,15 +16,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.fooddash.app.R
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 // ── Brand colors pulled from the logo ────────────────────────────────────────
@@ -39,6 +45,29 @@ fun SplashScreen(
     onNavigateToHome: () -> Unit,
     onNavigateToAdmin: () -> Unit
 ) {
+    val context = LocalContext.current
+
+    // Pre-cache all menu item images into memory & disk cache during splash launch
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db = FirebaseFirestore.getInstance()
+                val snap = db.collection("menuItems").get().await()
+                val imageLoader = Coil.imageLoader(context)
+                for (doc in snap.documents) {
+                    val url = doc.getString("imageUrl")
+                    if (!url.isNullOrBlank()) {
+                        val request = ImageRequest.Builder(context)
+                            .data(url)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                        imageLoader.enqueue(request)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
     // ── Animation states ──────────────────────────────────────────────────────
 
     // 1. Glow ring behind the logo — fades in first

@@ -1,5 +1,6 @@
 package com.fooddash.app.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,7 +31,8 @@ fun NotificationsScreen(
     viewModel: NotificationsViewModel,
     cartViewModel: CartViewModel,
     onBack: () -> Unit,
-    onTabSelected: (BottomTab) -> Unit
+    onTabSelected: (BottomTab) -> Unit,
+    onNotificationClick: (String) -> Unit
 ) {
     Scaffold(
         topBar = {
@@ -74,7 +76,17 @@ fun NotificationsScreen(
             } else {
                 LazyColumn(modifier = Modifier.padding(horizontal = 16.dp)) {
                     items(viewModel.filteredNotifications, key = { it.id }) { notification ->
-                        NotificationRow(notification)
+                        NotificationRow(
+                            notification = notification,
+                            onClick = {
+                                val orderId = notification.relatedOrderId.ifBlank {
+                                    if (notification.id.startsWith("ORD-", ignoreCase = true) || notification.id.startsWith("admin_ORD-", ignoreCase = true)) {
+                                        notification.id.removePrefix("admin_")
+                                    } else ""
+                                }
+                                onNotificationClick(orderId)
+                            }
+                        )
                         Divider()
                     }
                 }
@@ -84,14 +96,17 @@ fun NotificationsScreen(
 }
 
 @Composable
-private fun NotificationRow(notification: AppNotification) {
+private fun NotificationRow(notification: AppNotification, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.Top
     ) {
         Icon(Icons.Filled.Notifications, contentDescription = null, tint = Color.Gray)
         Spacer(Modifier.width(12.dp))
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(notification.title, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
             Text(

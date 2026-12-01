@@ -100,6 +100,9 @@ dependencies {
     // Jetpack DataStore Preferences
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
+    // ZXing for QR Code Generation
+    implementation("com.google.zxing:core:3.5.3")
+
     // Image Loading (Coil for Compose, Glide for XML Views)
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.github.bumptech.glide:glide:4.16.0")

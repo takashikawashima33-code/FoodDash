@@ -21,6 +21,7 @@ object Routes {
     const val FAVORITES = "favorites"
     const val ORDERS = "orders"
     const val ORDER_TRACKING = "order_tracking/{orderId}"
+    const val ORDER_PICKUP_QR = "order_pickup_qr/{orderId}"
     const val NOTIFICATIONS = "notifications"
     const val RATING = "rating/{orderId}"
     const val CHATBOT = "chatbot"
@@ -38,7 +39,6 @@ object Routes {
     const val ADMIN_DASHBOARD = "admin_dashboard"
     const val ADMIN_APPROVALS = "admin_approvals"
     const val ADMIN_MENU = "admin_menu"
-    const val ADMIN_MENU_CATALOG = "admin_menu_catalog"
     const val ADMIN_INVENTORY = "admin_inventory"
     const val ADMIN_ORDERS = "admin_orders"
     const val ADMIN_MORE = "admin_more"
@@ -47,7 +47,7 @@ object Routes {
     // ── Navigation Helper Functions ──────────────────────────────────
     fun landingItemDetail(itemId: String) = "landing_item_detail/$itemId"
     fun foodDetails(itemId: String) = "food_details/$itemId"
-    fun orderPlaced(orderId: String) = "order_placed/$orderId"
     fun orderTracking(orderId: String) = "order_tracking/$orderId"
+    fun orderPickupQr(orderId: String) = "order_pickup_qr/$orderId"
     fun rating(orderId: String) = "rating/$orderId"
 }

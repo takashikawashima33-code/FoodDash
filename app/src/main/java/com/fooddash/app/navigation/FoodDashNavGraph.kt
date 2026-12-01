@@ -44,6 +44,7 @@ import com.fooddash.app.screens.LandingScreen
 import com.fooddash.app.screens.LoginScreen
 import com.fooddash.app.screens.MenuListScreen
 import com.fooddash.app.screens.NotificationsScreen
+import com.fooddash.app.screens.OrderPickupQrScreen
 import com.fooddash.app.screens.OrderPlacedScreen
 import com.fooddash.app.screens.OrderTrackingScreen
 import com.fooddash.app.screens.OrdersScreen
@@ -665,7 +666,22 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                         popUpTo(Routes.HOME) { inclusive = true }
                     }
                 },
-                onRateOrder = { navController.navigate(Routes.rating(orderId)) }
+                onRateOrder = { navController.navigate(Routes.rating(orderId)) },
+                onShowPickupQr = { id -> navController.navigate(Routes.orderPickupQr(id)) }
+            )
+        }
+
+        composable(
+            route = Routes.ORDER_PICKUP_QR,
+            arguments = listOf(navArgument("orderId") { type = NavType.StringType })
+        ) { back ->
+            val orderId = back.arguments?.getString("orderId").orEmpty()
+            val order = ordersViewModel.orders.find { it.id == orderId }
+            OrderPickupQrScreen(
+                orderId = orderId,
+                orderStatus = order?.status ?: "Ready for Pickup",
+                canteenLocation = "Main Student Center Canteen (Counter 2)",
+                onBack = { navController.popBackStack() }
             )
         }
 

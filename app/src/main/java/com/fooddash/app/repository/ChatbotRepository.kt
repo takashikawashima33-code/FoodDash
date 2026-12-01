@@ -21,12 +21,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Cart bridge. The chatbot never touches your cart storage directly; implement
-// this interface on top of your existing CartRepository / CartViewModel and pass
-// it to ChatbotRepository(cart = ...). If you pass null, cart intents reply with
-// "tap the + button" instead of failing.
-// ─────────────────────────────────────────────────────────────────────────────
 data class ChatCartLine(
     val itemId: String,
     val name: String,
@@ -61,8 +55,6 @@ private data class Mention(val item: MenuEntry, val start: Int, val end: Int)
 
 class ChatbotRepository(
     private val cart: ChatCartGateway? = null,
-    // Put OPENROUTER_API_KEY in local.properties and expose it via buildConfigField.
-    // Never hardcode it in source (anyone can extract it from the APK).
     private val openRouterApiKey: String = BuildConfig.OPENROUTER_API_KEY
 ) {
     private val auth = FirebaseAuth.getInstance()
@@ -70,17 +62,14 @@ class ChatbotRepository(
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
-    // Conversation state for multi-turn flows ("how many servings?", "clear cart? yes")
     private var pendingItem: MenuEntry? = null
     private var lastItem: MenuEntry? = null
     private var awaitingClearConfirm = false
-
-    // ── Firestore path helpers ────────────────────────────────────────────────
 
     private fun userRef(uid: String) =
         firestore.collection("users").document(uid)
@@ -90,8 +79,6 @@ class ChatbotRepository(
 
     private fun messagesRef(uid: String, sessionId: String) =
         sessionRef(uid, sessionId).collection("messages")
-
-    // ── Active session persistence ────────────────────────────────────────────
 
     suspend fun saveActiveSessionId(sessionId: String) {
         val uid = auth.currentUser?.uid ?: return
@@ -111,12 +98,6 @@ class ChatbotRepository(
         } catch (_: Exception) { "default_session" }
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // PUBLIC ENTRY POINT  (signature unchanged, so your ViewModel keeps working)
-    // 1) deterministic rules + live Firestore data + cart actions
-    // 2) otherwise the LLM, grounded with live menu / stock / order / cart
-    // ═════════════════════════════════════════════════════════════════════════
-
     suspend fun sendMessage(history: List<ChatMessage>, currentMessage: String): String =
         withContext(Dispatchers.IO) {
             try {
@@ -128,8 +109,6 @@ class ChatbotRepository(
                 generateSmartFallbackResponse(currentMessage)
             }
         }
-
-    // ── Menu loading ──────────────────────────────────────────────────────────
 
     private suspend fun loadMenu(): List<MenuEntry> = try {
         firestore.collection("menuItems").get().await().documents.mapNotNull { d ->
@@ -162,12 +141,9 @@ class ChatbotRepository(
         emptyList()
     }
 
-    // ── Latest order ──────────────────────────────────────────────────────────
-
     private suspend fun latestOrder(): DocumentSnapshot? {
         val user = auth.currentUser ?: return null
         return try {
-            // No orderBy on purpose: avoids needing a composite index.
             val snap = firestore.collection("orders")
                 .whereEqualTo("userId", user.uid).get().await()
             snap.documents.maxByOrNull {
@@ -186,8 +162,6 @@ class ChatbotRepository(
         }?.joinToString(", ") ?: "Ordered items"
         return "Order #${doc.id} | Status: $status | Items: $items | Total: ${peso(total)}"
     }
-
-    suspend fun getMenuItemsSummary(): String = menuSummary(loadMenu())
 
     private fun menuSummary(menu: List<MenuEntry>): String {
         if (menu.isEmpty()) return "No menu items listed currently."
@@ -209,17 +183,12 @@ class ChatbotRepository(
         }
     } catch (_: Exception) { "Student" }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // LOCAL INTENT ENGINE
-    // ═════════════════════════════════════════════════════════════════════════
-
     private suspend fun handleLocally(raw: String, menu: List<MenuEntry>): String? {
         val q = norm(raw)
         if (q.isEmpty()) return null
         val tokens = q.split(" ")
         val tl = isTagalogQuery(q)
 
-        // 0. Multi-turn state ────────────────────────────────────────────────
         if (awaitingClearConfirm) {
             awaitingClearConfirm = false
             if (q in YES) {
@@ -236,7 +205,6 @@ class ChatbotRepository(
                 return t(tl, "No problem! Let me know whenever you need assistance.", "Sige, sabihin mo lang kung may kailangan ka.")
         }
 
-        // 1. Greetings / small talk ─────────────────────────────────────────
         when (q) {
             "hi", "hello", "hey", "hi there", "hello there" ->
                 return if (q.startsWith("hello")) "Hi there! What would you like to order today?"
@@ -250,7 +218,6 @@ class ChatbotRepository(
 
         val mentions = findMentions(tokens, menu)
 
-        // 2. Cart: clear / more / change quantity / remove ─────────────────
         if (Regex("\\b(clear|empty|alisin lahat)\\b.*\\bcart\\b").containsMatchIn(q)) {
             awaitingClearConfirm = true
             return t(tl, "Are you sure you want to remove all items from your cart? (yes / no)",
@@ -268,7 +235,6 @@ class ChatbotRepository(
             return removeFromCart(mentions.first().item, tl)
         }
 
-        // 3. Questions about a specific item: price / details / availability ──
         if (mentions.isNotEmpty() && !isAddVerb(tokens)) {
             val item = mentions.first().item
             lastItem = item
@@ -276,11 +242,10 @@ class ChatbotRepository(
                 return t(tl, "${item.name} costs ${peso(item.price)}.", "${peso(item.price)} ang ${item.name}.")
             if (Regex("\\b(available|sold out|out of stock|in stock|stock|still have|do you have|meron|mayroon|ubos|may)\\b").containsMatchIn(q))
                 return availabilityReply(item, tl)
-            if (Regex("\\b(what is|what s|tell me|describe|ingredients?|included?|spicy|come with|serving|ano ang)\\b").containsMatchIn(q))
+            if (Regex("\\b(what is|what s|tell me|describe|ingredients?|included?|spicy|come with|serving|ano ang|sangkap|nutrients?)\\b").containsMatchIn(q))
                 return detailsReply(item)
         }
 
-        // 4. Add to cart ───────────────────────────────────────────────────
         if (mentions.isNotEmpty() && isAddVerb(tokens)) {
             val wanted = mentions.map { m -> m to quantityBefore(tokens, m.start) }
             if (wanted.size == 1 && wanted[0].second == null) {
@@ -294,7 +259,6 @@ class ChatbotRepository(
             return addToCart(wanted.map { it.first.item to (it.second ?: 1) }, tl)
         }
 
-        // 5. Cart summary / checkout ───────────────────────────────────────
         if (Regex("\\b(my cart|order summary|my total|how many items|is my order correct|cart total)\\b").containsMatchIn(q))
             return cartSummary(tl)
         if (Regex("\\b(checkout|check out)\\b").containsMatchIn(q) && !q.startsWith("how"))
@@ -302,55 +266,51 @@ class ChatbotRepository(
                 "Open your Cart and tap Checkout, then choose GCash or card to pay.",
                 "Buksan ang Cart at i-tap ang Checkout, tapos pumili ng GCash o card.")
 
-        // 6. Live order tracking ──────────────────────────────────────────
         orderIntent(q)?.let { kind -> return orderReply(kind, latestOrder(), tl) }
 
-        // 7. Menu browsing ─────────────────────────────────────────────────
         if (Regex("\\b(cheap|cheapest|affordable|lowest priced|mura|pinakamura)\\b").containsMatchIn(q)) {
             val sorted = menu.filter { it.orderable }.sortedBy { it.price }
-            if (sorted.isEmpty()) return "Nothing is available right now. Please check again later."
+            if (sorted.isEmpty()) return t(tl, "Nothing is available right now. Please check again later.", "Walang available sa ngayon. Pakisuri ulit mamaya.")
             return if (q.contains("cheapest") || q.contains("lowest") || q.contains("pinakamura"))
-                "The cheapest available item is ${sorted[0].name} at ${peso(sorted[0].price)}."
-            else listText("Here are some affordable options:", sorted.take(5))
+                t(tl, "The cheapest available item is ${sorted[0].name} at ${peso(sorted[0].price)}.", "Ang pinakamurang available na pagkain ay ${sorted[0].name} na nagkakahalagang ${peso(sorted[0].price)}.")
+            else listText(t(tl, "Here are some affordable options:", "Ito ang ilang abot-kayang pagpipilian:"), sorted.take(5))
         }
         if (Regex("\\b(recommend|best seller|bestseller|best selling|popular|surprise me|hungry|gutom|suggest|know what to order)\\b").containsMatchIn(q)) {
             val picks = menu.filter { it.orderable }
                 .sortedWith(compareByDescending<MenuEntry> { it.featured }.thenByDescending { it.rating })
                 .take(5)
-            if (picks.isEmpty()) return "Nothing is available right now. Please check again later."
-            return listText("Here are today's popular and available picks:", picks)
+            if (picks.isEmpty()) return t(tl, "Nothing is available right now. Please check again later.", "Walang available sa ngayon. Pakisuri ulit mamaya.")
+            return listText(t(tl, "Here are today's popular and available picks:", "Ito ang mga sikat at available na pagkain ngayon:"), picks)
         }
         if (Regex("\\b(menu|what foods? do you have|what do you have|available foods?|available items|foods? available|what s available)\\b").containsMatchIn(q)) {
             val avail = menu.filter { it.orderable }
-            if (avail.isEmpty()) return "Nothing is available right now. Please check again later."
+            if (avail.isEmpty()) return t(tl, "Nothing is available right now. Please check again later.", "Walang available sa ngayon.")
             val soldOut = menu.size - avail.size
-            return listText("Here is what's available today:", avail) +
-                    if (soldOut > 0) "\n($soldOut item(s) currently sold out.)" else ""
+            return listText(t(tl, "Here is what's available today:", "Ito ang mga available ngayon:"), avail) +
+                    if (soldOut > 0) t(tl, "\n($soldOut item(s) currently sold out.)", "\n($soldOut na pagkain ang ubos na.)") else ""
         }
         if (Regex("\\b(do you have|do you still have|what .{0,20} do you have|meron|mayroon)\\b").containsMatchIn(q)) {
             val hits = searchMenu(tokens, menu)
             if (hits.isNotEmpty()) {
                 val avail = hits.filter { it.orderable }
-                return if (avail.isNotEmpty()) listText("Yes! Here's what's available:", avail)
-                else "We have ${hits.joinToString(", ") { it.name }}, but it's currently unavailable."
+                return if (avail.isNotEmpty()) listText(t(tl, "Yes! Here's what's available:", "Oo! Ito ang available:"), avail)
+                else t(tl, "We have ${hits.joinToString(", ") { it.name }}, but it's currently unavailable.", "Mayroon kaming ${hits.joinToString(", ") { it.name }}, pero hindi ito available ngayon.")
             }
-            // no hit -> let the LLM answer from the live menu (e.g. "vegetarian")
         }
 
-        // 8. Static FAQ (English only; Tagalog messages go to the LLM) ──────
-        if (!tl) {
-            FAQ_RULES.firstOrNull { it.first.containsMatchIn(q) }?.let { return it.second }
+        // Dual-Language Local FAQ Matching
+        val faqMatch = FAQ_RULES.firstOrNull { it.first.containsMatchIn(q) }
+        if (faqMatch != null) {
+            val (enAnswer, tlAnswer) = faqMatch.second
+            return t(tl, enAnswer, tlAnswer)
         }
 
-        // 9. Special requests ──────────────────────────────────────────────
         if (Regex("\\b(less rice|extra rice|no vegetables|no ice|no onions?|separate the sauce|extra sauce|make it spicy|not spicy|special request|walang (gulay|yelo))\\b")
                 .containsMatchIn(q)
         ) return specialRequestReply(raw.trim(), tl)
 
-        return null   // not handled locally -> LLM
+        return null
     }
-
-    // ── Intent actions ────────────────────────────────────────────────────────
 
     private suspend fun addToCart(wanted: List<Pair<MenuEntry, Int>>, tl: Boolean): String {
         val gw = cart ?: return t(tl,
@@ -449,45 +409,44 @@ class ChatbotRepository(
         val desc = if (item.description.isNotBlank()) " ${item.description}." else ""
         val state = if (item.orderable) "Currently available." else "Currently ${item.unavailableReason}."
         return "${item.name} (${item.category}) – ${peso(item.price)}.$desc $state " +
-                "For details like spice level or inclusions, please ask the canteen staff."
+                "For details like ingredients, spice level, or inclusions, please ask the canteen staff."
     }
-
-    // ── Order tracking ────────────────────────────────────────────────────────
 
     private fun orderIntent(q: String): String? = when {
         Regex("\\b(what is my order number|my order number)\\b").containsMatchIn(q) -> "number"
-        Regex("\\b(is my payment successful|payment status|did my payment|payment go through)\\b").containsMatchIn(q) -> "payment"
-        Regex("\\b(what time will my order be ready|how long will my order)\\b").containsMatchIn(q) -> "eta"
-        Regex("\\b(where is my order|where s my order|track|order status|status of my order|is my order (confirmed|ready)|my order ready|is my food (ready|being prepared)|nasaan (na )?ang order)\\b").containsMatchIn(q) -> "status"
+        Regex("\\b(is my payment successful|payment status|did my payment|payment go through|status ng bayad|bayad ko)\\b").containsMatchIn(q) -> "payment"
+        Regex("\\b(what time will my order be ready|how long will my order|kailan makukuha|kailan maluluto)\\b").containsMatchIn(q) -> "eta"
+        Regex("\\b(where is my order|where s my order|track|order status|status of my order|is my order (confirmed|ready)|my order ready|how do i know if my order is ready|how to know if order is ready|is my food (ready|being prepared)|nasaan (na )?ang order|ready na ba order|paano malalaman kung ready|paano ko malalaman kung ready)\\b").containsMatchIn(q) -> "status"
         else -> null
     }
 
     private fun orderReply(kind: String, doc: DocumentSnapshot?, tl: Boolean): String {
         if (auth.currentUser == null) return t(tl, "Please log in so I can check your orders.", "Mag-log in muna para ma-check ko ang orders mo.")
-        if (doc == null) return t(tl, "I couldn't find a recent order for your account.", "Wala akong makitang recent order sa account mo.")
+        if (doc == null) return t(tl,
+            "You will receive a push notification from FoodDash when your order is 'Ready For Pickup'. You can also track your order status in real time on the Orders tab and present your Order QR Code at the SPCBA Canteen counter.",
+            "Makakatanggap ka ng push notification mula sa FoodDash kapag 'Ready For Pickup' na ang order mo. Pwede mo ring i-track ang status sa Orders tab at ipakita ang iyong Order QR Code sa SPCBA Canteen counter."
+        )
         val id = doc.getString("orderId") ?: doc.id
         val status = doc.getString("status") ?: "Order Placed"
         val s = status.lowercase()
         return when (kind) {
-            "number" -> "Your latest order number is #$id."
+            "number" -> t(tl, "Your latest order number is #$id.", "Ang pinakabagong order number mo ay #$id.")
             "payment" -> {
                 val pay = doc.getString("paymentStatus") ?: "Unknown"
-                if (pay.equals("paid", true)) "Your payment for order #$id is verified (Paid). ✅"
-                else "Order #$id payment status: $pay. If it failed, please check your payment details or try another payment method."
+                if (pay.equals("paid", true)) t(tl, "Your payment for order #$id is verified (Paid). ✅", "Ang bayad mo para sa order #$id ay nakumpirma na (Paid). ✅")
+                else t(tl, "Order #$id payment status: $pay. If it failed, please check your payment details or try another payment method.", "Status ng bayad para sa order #$id: $pay.")
             }
-            "eta" -> doc.getString("pickupTimeLabel")?.let { "Order #$id is estimated to be ready in $it." }
-                ?: "I couldn't find an estimated time for order #$id. Please check with the canteen staff."
+            "eta" -> doc.getString("pickupTimeLabel")?.let { t(tl, "Order #$id is estimated to be ready in $it.", "Ang tantiya para sa order #$id ay handa na sa loob ng $it.") }
+                ?: t(tl, "I couldn't find an estimated time for order #$id. Please check with the canteen staff.", "Hindi ko mahanap ang tantiya para sa order #$id. Magtanong sa canteen staff.")
             else -> when {
-                "ready" in s -> "Yes! Order #$id is ready. Please proceed to the SPCBA canteen pickup counter and present your order number or QR code."
-                "prepar" in s -> "Order #$id is currently being prepared by the canteen staff. You'll get a notification when it's ready."
-                "complet" in s -> "Order #$id is completed (already picked up). Enjoy your meal!"
-                "cancel" in s -> "Order #$id was cancelled. If this is a mistake, please contact the canteen administrator."
-                else -> "Order #$id is confirmed (status: $status). The canteen hasn't started preparing it yet. You'll get a pickup notification when it's ready."
+                "ready" in s -> t(tl, "Yes! Order #$id is ready! Please proceed to the SPCBA canteen pickup counter and present your order number or QR code.", "Oo! Handa na ang Order #$id mo! Pumunta sa SPCBA canteen pickup counter at ipakita ang order number o QR code.")
+                "prepar" in s -> t(tl, "Order #$id is currently being prepared by the canteen staff. You'll get a notification when it's ready.", "Kasalukuyang inihahanda ng canteen staff ang Order #$id. Makakatanggap ka ng notification kapag ready na.")
+                "complet" in s -> t(tl, "Order #$id is completed (already picked up). Enjoy your meal!", "Kumpletado na ang Order #$id (nakuha na). Enjoy your meal!")
+                "cancel" in s -> t(tl, "Order #$id was cancelled. If this is a mistake, please contact the canteen administrator.", "Naka-cancel ang Order #$id.")
+                else -> t(tl, "Order #$id is confirmed (status: $status). You'll receive a push notification as soon as it's ready for pickup!", "Kumpirmado na ang Order #$id (status: $status). Makakatanggap ka ng push notification kapag ready na!")
             }
         }
     }
-
-    // ── Matching helpers ──────────────────────────────────────────────────────
 
     private fun findMentions(tokens: List<String>, menu: List<MenuEntry>): List<Mention> {
         val found = mutableListOf<Mention>()
@@ -502,7 +461,6 @@ class ChatbotRepository(
                 i++
             }
         }
-        // keep the longest mention when one contains another ("fried chicken" vs "chicken")
         return found.filter { m ->
             found.none { o -> o !== m && o.start <= m.start && o.end >= m.end && (o.end - o.start) > (m.end - m.start) }
         }.sortedBy { it.start }
@@ -543,8 +501,6 @@ class ChatbotRepository(
     private fun listText(title: String, items: List<MenuEntry>): String =
         title + "\n" + items.take(15).joinToString("\n") { "• ${it.name} (${it.category}) – ${peso(it.price)}" }
 
-    // ── Small utilities ───────────────────────────────────────────────────────
-
     private fun norm(s: String) = s.lowercase()
         .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
         .replace(Regex("\\s+"), " ").trim()
@@ -565,10 +521,6 @@ class ChatbotRepository(
         }
         return dp[b.length]
     }
-
-    // ═════════════════════════════════════════════════════════════════════════
-    // LLM (only for what the rules above can't answer)
-    // ═════════════════════════════════════════════════════════════════════════
 
     private suspend fun askLlm(history: List<ChatMessage>, currentMessage: String, menu: List<MenuEntry>): String {
         val systemPrompt = buildSystemInstructions(menu)
@@ -613,7 +565,7 @@ class ChatbotRepository(
             val text = JSONObject(responseString)
                 .optJSONArray("choices")?.optJSONObject(0)
                 ?.optJSONObject("message")?.optString("content", "").orEmpty()
-                .replace(Regex("(?s)<think>.*?</think>"), "")   // strip reasoning from deepseek-r1
+                .replace(Regex("(?s)<think>.*?</think>"), "")
                 .trim()
             return if (text.isNotBlank()) text else generateSmartFallbackResponse(currentMessage)
         }
@@ -626,7 +578,7 @@ class ChatbotRepository(
         return """
             You are FoodDash AI, a friendly assistant for FoodDash, a pickup-only campus food ordering app at San Pedro College of Business Administration (SPCBA), Laguna, Philippines.
 
-            LANGUAGE RULE: Reply in the same language as the user's latest message (English, Tagalog, or Taglish). Do not mix languages unless the user does.
+            CRITICAL LANGUAGE RULE: Detect the exact language of the user's input. If the user asks in Tagalog or Taglish, respond in natural Tagalog/Taglish. If the user asks in English, respond in English. NEVER respond in English if the user asked in Tagalog.
 
             CURRENT USER: $userName
 
@@ -639,23 +591,17 @@ class ChatbotRepository(
             USER'S CART:
             $cartText
 
-            FIXED FACTS (never contradict these):
-            - Pickup only at the SPCBA canteen pickup counter. There is NO delivery.
-            - Payment is online only: GCash and credit/debit card. No cash, no pay-later. Payment must be completed at checkout.
+            FACTS (never contradict these):
+            - Pickup only at the SPCBA canteen pickup counter. No delivery.
+            - Payment is online only: GCash and Credit/Debit Card. No cash, no COD. Payment must be completed at checkout.
             - Operating hours: Monday to Friday, 8:00 AM to 5:00 PM.
-            - Order statuses: Order Placed, Preparing, Ready, Completed. Users get a notification when the order is ready and must show the order number or QR code.
-            - Refunds, cancellations, double charges and pickup problems: direct the user to the canteen staff or FoodDash administrator.
+            - Order statuses: Order Placed, Preparing, Ready For Pickup, Completed. Users receive a notification when the order is ready and present their Order Number or Order QR Code at Counter 2.
+            - Nutrients & Health: Canteen meals offer protein (chicken, pork, beef, shrimp), energizing carbohydrates (rice), and Vitamin C/fiber (Sinigang, vegetables).
 
             RULES:
-            - Only mention menu items, prices and stock that appear in the live menu above. Never invent items or prices.
-            - Never say an unavailable or sold-out item can be ordered.
-            - You cannot change the cart yourself in this reply. If the user wants to add or remove something, tell them to say e.g. "Add 2 <item name>" using an exact menu item name.
-            - For dietary or allergy questions, use only the menu descriptions and advise confirming with canteen staff.
-            - Keep answers short, friendly and practical. If the question is out of scope, politely steer back to FoodDash, menu, orders, payment, or pickup.
+            - Keep answers helpful, short, friendly and practical.
         """.trimIndent()
     }
-
-    // ── Firestore session CRUD (unchanged) ────────────────────────────────────
 
     suspend fun saveMessage(message: ChatMessage, sessionId: String = "default_session") {
         val uid = auth.currentUser?.uid ?: return
@@ -723,28 +669,61 @@ class ChatbotRepository(
         } catch (_: Exception) { emptyList() }
     }
 
-    // ── Offline / API-down fallback ───────────────────────────────────────────
-
     private fun isTagalogQuery(query: String): Boolean {
         val words = query.lowercase().split(Regex("\\W+"))
         val markers = setOf(
             "ano", "paano", "nasaan", "saan", "magkano", "pwede", "ba", "ako", "ko", "mo",
             "ng", "mga", "ang", "sa", "kumain", "kainin", "inumin", "tubig", "bayad",
             "magbayad", "bili", "umorder", "meron", "may", "wala", "gusto", "salamat",
-            "po", "opo", "hindi", "oo", "bakit", "kailan", "sino", "hipon"
+            "po", "opo", "hindi", "oo", "bakit", "kailan", "sino", "hipon", "sinigang",
+            "adobo", "malamig", "masarap", "muna", "mismo"
         )
         return words.any { it in markers }
     }
 
-    private fun generateSmartFallbackResponse(query: String): String =
-        if (isTagalogQuery(query))
-            "⚠️ Pasensya na, hindi ko maintindihan o mahina ang koneksyon ngayon. Subukan mong itanong ulit, o tingnan ang 'Menu' at 'Orders' tab. Ako ang FoodDash AI para sa SPCBA canteen."
-        else
-            "⚠️ Sorry, I didn't understand that, or the AI service is temporarily unavailable. Could you rephrase your question? I can help with the menu, orders, payments, and pickups."
+    private fun generateSmartFallbackResponse(query: String): String {
+        val q = norm(query)
+        val tl = isTagalogQuery(q)
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // Static data
-    // ═════════════════════════════════════════════════════════════════════════
+        if (q.contains("nutrient") || q.contains("vitamins") || q.contains("kalusugan") || q.contains("protein") || q.contains("calorie")) {
+            return if (tl)
+                "🥗 Ang mga pagkain sa SPCBA canteen tulad ng Sinigang, Adobo, at mga gulay ay mayaman sa protina, Vitamin C, at fiber. Pwedeng itanong sa canteen staff ang eksaktong sangkap para sa iyong diet."
+            else
+                "🥗 Food items at the SPCBA canteen like Sinigang, Adobo, and vegetables provide protein, Vitamin C, and fiber. Feel free to consult canteen staff for specific dietary details."
+        }
+        if (q.contains("allergy") || q.contains("allergies") || q.contains("allergen") || q.contains("alerhiya")) {
+            return if (tl)
+                "⚠️ Ang mga pagkain ay pwedeng maglaman ng allergens tulad ng seafood/hipon, soy sauce, o mani. Mangyaring ipagbigay-alam sa canteen staff ang iyong mga alerhiya bago umorder."
+            else
+                "⚠️ Some dishes may contain allergens like seafood/shrimp, soy, or nuts. Please notify the canteen staff if you have severe food allergies before ordering."
+        }
+
+        if (q.contains("ready") || q.contains("handa") || q.contains("kailan")) {
+            return if (tl)
+                "🔔 Makakatanggap ka ng push notification mula sa FoodDash kapag 'Ready For Pickup' na ang order mo. Tingnan ang 'Orders' tab at ipakita ang Order QR Code sa canteen counter."
+            else
+                "🔔 You will receive a push notification from FoodDash when your order status changes to 'Ready For Pickup'. Check your 'Orders' tab and present your Order QR Code at the canteen counter."
+        }
+
+        if (q.contains("pay") || q.contains("bayad") || q.contains("gcash") || q.contains("card")) {
+            return if (tl)
+                "💳 Pwedeng magbayad gamit ang GCash o Credit/Debit Card sa checkout. Kailangan munang makumpleto ang online payment bago ihanda ng canteen ang iyong order."
+            else
+                "💳 You can pay online via GCash or Credit/Debit Card at checkout. Online payment must be completed before the canteen prepares your order."
+        }
+
+        if (q.contains("canteen") || q.contains("hours") || q.contains("oras") || q.contains("location") || q.contains("saan")) {
+            return if (tl)
+                "🏫 Matatagpuan ang SPCBA Canteen sa Main Student Center. Bukas ito Lunes hanggang Biyernes mula 8:00 AM hanggang 5:00 PM para sa order pickup."
+            else
+                "🏫 The SPCBA Canteen is located at the Main Student Center. Operating hours: Monday to Friday, 8:00 AM to 5:00 PM for order pickups."
+        }
+
+        return if (tl)
+            "Ako ang FoodDash AI! Tutulungan kita sa menu, pag-order, bayad sa GCash/Card, at pickup sa SPCBA canteen. May gusto ka bang itanong tungkol sa pagkain?"
+        else
+            "I'm FoodDash AI! I can help you with the menu, placing orders, GCash/Card payments, and order pickups at the SPCBA canteen. How can I help you today?"
+    }
 
     private companion object {
         val YES = setOf("yes", "y", "yep", "yeah", "sure", "ok", "okay", "confirm", "oo", "opo", "sige")
@@ -761,115 +740,59 @@ class ChatbotRepository(
             "meron", "mayroon", "kayo", "ba", "po", "ng", "may", "mga"
         )
 
-        // phrase alternatives are regex fragments over normalized text (lowercase, punctuation -> space)
-        private val FAQ_RAW: List<Pair<String, String>> = listOf(
-            "what can you do|what do you do|can you help" to
-                    "I can help you browse menus, place orders, check food availability, and track your pickup orders.",
-            "help me|i need help" to "Of course! I can help you with menus, orders, payments, and pickups.",
-            "how does fooddash work" to
-                    "Simply browse the menu, add your favorite items to your cart, pay online, and pick up your order when it's ready!",
-            "are you a real person|are you a robot|are you human|real person" to
-                    "I'm FoodDash's AI assistant, here to help you with your food orders!",
-            "thank you|thanks|salamat" to "You're welcome! Enjoy your meal!",
-            "bye|goodbye|see you" to "Thank you for using FoodDash. See you again!",
-            "never mind|nevermind" to "No problem! Let me know whenever you need assistance.",
-            "can you do something else" to "I specialize in helping with FoodDash food ordering and pickup services.",
+        private val FAQ_RAW: List<Pair<String, Pair<String, String>>> = listOf(
+            "how do i know if my order is ready|how will i know if my order is ready|is my order ready|when is my order ready|how to know if my order is ready|paano ko malalaman kung ready na order|paano malalaman kung ready|ready na ba order|kailan ready order|kailan makukuha order" to Pair(
+                "You will receive a push notification from FoodDash when your order is 'Ready For Pickup'. You can also track your order status in real time on the Orders tab and present your Order QR Code at the SPCBA Canteen counter.",
+                "Makakatanggap ka ng push notification mula sa FoodDash kapag 'Ready For Pickup' na ang order mo. Pwede mo ring i-track ang status sa Orders tab at ipakita ang iyong Order QR Code sa SPCBA Canteen counter."
+            ),
 
-            // payments
-            "pay cash|pay in cash|cash on pickup|cash payment" to "FoodDash currently supports online payments only.",
-            "pay later|pay after" to "Sorry, payment must be completed during checkout.",
-            "pay using gcash|pay with gcash|use gcash" to "Yes! Select GCash at checkout to proceed with payment.",
-            "credit card|debit card|use my card" to "Yes! You can select credit or debit card if available.",
-            "payment methods?|how do i pay|how to pay" to
-                    "You can pay using the available online payment methods, such as GCash and credit or debit cards.",
-            "payment failed|my payment failed|payment didn t go through" to
-                    "Sorry about that! Please check your payment details or try another available payment method.",
-            "charged twice|double charged|charged two times" to
-                    "Please contact the FoodDash administrator for payment verification and assistance.",
-            "pay before pickup|need to pay" to
-                    "Yes! Your order must be successfully paid before it can be processed.",
-            "how do i check ?out|how to check ?out" to
-                    "Open your cart, review your order, select your payment method, and confirm your order.",
-            "how do i order|how to order|how can i place an order|place an order" to
-                    "Browse the menu, add items to your cart (or just tell me, e.g. \"Add 2 tocino\"), then open your cart and checkout to pay.",
+            "how do i pay|how to pay|how can i pay|payment methods?|pay online|paano magbayad|paano ang bayad|paano mag bayad|paano magbayad sa gcash" to Pair(
+                "You can pay online during checkout using GCash or Credit/Debit Card. Payment must be completed online before the canteen staff prepares your order.",
+                "Pwedeng magbayad sa checkout gamit ang GCash o Credit/Debit Card. Kailangang kumpleto ang online payment bago ihanda ng canteen staff ang order mo."
+            ),
 
-            // pickup
-            "do you deliver|delivery|deliver" to "FoodDash currently supports pickup only. Delivery is not available.",
-            "schedule my order|schedule my pickup|pickup schedule" to
-                    "Yes! You can select an available pickup schedule during checkout.",
-            "pick it up later|pick up later|pickup later" to
-                    "You can select a supported pickup schedule, subject to availability.",
-            "friend pick up|someone else pick up|somebody else pick up" to
-                    "Please coordinate with the canteen staff and provide your order confirmation details.",
-            "pick ?up my order early|pick it up early|pickup early" to
-                    "Please check with the canteen staff if your order is already prepared.",
-            "late for pickup|i m late|im late" to "Please contact the canteen staff to coordinate your pickup.",
-            "pickup counter|where can i pick ?up|where do i pick ?up|pickup area|where to pick ?up" to
-                    "You can pick up your order at the designated SPCBA canteen pickup counter.",
-            "show my order number|show order number|qr code|show the order number" to
-                    "Yes! Present your order number or QR code when claiming your order.",
+            "(nutrients?|nutrition|vitamins|calories|healthy) (of|ng|sa) sinigang|sinigang (nutrients?|nutrition|vitamins|calories)|ano (ang|mga) nutrients ng sinigang|nutrients ng sinigang" to Pair(
+                "Sinigang is a nutrient-dense sour soup rich in Vitamin C and antioxidants from tamarind, tomatoes, and kangkong, plus high protein from pork, beef, or shrimp. It is low in calories, hydrating, and great for digestion!",
+                "Ang Sinigang ay mayaman sa Vitamin C at antioxidants mula sa sampalok, kamatis, at kangkong, at may mataas na protina mula sa karne o hipon. Mababa ito sa calories, nakakahaydrate, at maganda sa tsina!"
+            ),
 
-            // notifications / statuses
-            "what does preparing mean" to "It means the canteen staff is currently preparing your food.",
-            "what does completed mean" to "It means your order has already been successfully picked up or completed.",
-            "how will i know when my order is ready|pickup notification" to
-                    "FoodDash will send you a pickup notification when your order is ready.",
-            "didn t receive a notification|no notification|not receiving notifications?|didn t get a notification" to
-                    "Please check your app notifications and notification permissions.",
+            "nutrients|nutrition|vitamins|calories|healthy|health benefits|mga nutrients|kalusugan|masustansya" to Pair(
+                "SPCBA Canteen meals offer balanced nutrients: rice meals provide energizing carbohydrates, meat dishes (Adobo, Tocino, Menudo) offer protein, and Sinigang & vegetables provide essential vitamins and fiber. Ask canteen staff for specific dietary details!",
+                "Ang mga pagkain sa SPCBA Canteen ay may balanseng nutrients: ang kanin ay nagbibigay ng carbohydrates, ang mga ulam (Adobo, Tocino, Menudo) ay may protina, at ang Sinigang at gulay ay may Vitamin C at fiber. Magtanong sa canteen staff para sa detalye!"
+            ),
 
-            // cancel / modify / refund
-            "cancel my order|cancel order|cancel the order" to
-                    "Please contact the canteen staff right away. Cancellation is only possible while your order hasn't been prepared yet, and refunds follow FoodDash's refund policy.",
-            "ordered the wrong|wrong food|wrong order" to "Please check if your order can still be modified with the canteen staff.",
-            "change my pickup time|change pickup time" to "Please ask the canteen staff whether your pickup schedule can still be updated.",
-            "refund" to "Refund requests are subject to payment verification and FoodDash's refund policy.",
-            "accidentally placed" to "Please contact the canteen administrator immediately for assistance.",
-            "reorder|order again|previous order|last order" to
-                    "Yes! You can use your previous order as a reference and add the items again if they're available. Just tell me, e.g. \"Add 2 tocino\".",
+            "allergy|allergies|allergen|allergens|alerhiya|mga alerhiya|may hipon ba|gluten|peanut|pork|shellfish|nuts" to Pair(
+                "⚠️ Some canteen dishes contain potential allergens like soy, shrimp/shellfish, eggs, or wheat. If you have severe food allergies, please notify the canteen counter staff before picking up your order.",
+                "⚠️ Ang ilang ulam sa canteen ay may allergens tulad ng toyo, hipon/seafood, itlog, o trigo. Kung mayroon kang matinding alerhiya sa pagkain, mangyaring sabihan ang canteen staff bago kunin ang order."
+            ),
 
-            // availability (generic)
-            "why can t i order|why cant i order" to "This item may currently be unavailable or out of stock.",
-            "when will it be available|available again|restock" to "Please check with the canteen staff for its restocking schedule.",
-            "order a sold out|sold out item" to "Sorry, unavailable items cannot be added to your cart.",
-            "is this available|is this item|is this out of stock" to "Which item would you like me to check? Tell me the name and I'll look at the live stock.",
-            "can i see the food picture|see the picture|food image|food photo" to "Of course! You can view the food image in the menu.",
-            "how big is the serving|serving size|does it come with rice|what is included|what s included" to
-                    "Tell me which item you mean and I'll show its details. For inclusions and serving size, the canteen staff can confirm.",
+            "canteen hours|operating hours|what time canteen open|oras ng canteen|kailan bukas ang canteen" to Pair(
+                "The SPCBA Canteen is open Monday through Friday, from 8:00 AM to 5:00 PM for advance ordering and pickup.",
+                "Bukas ang SPCBA Canteen Lunes hanggang Biyernes, mula 8:00 AM hanggang 5:00 PM para sa advance order at pickup."
+            ),
 
-            // ordering misc
-            "multiple foods?|more than one food|multiple items" to "Absolutely! You can add multiple food items to your cart.",
-            "can i change my order|change my order" to "Of course! You can update or remove items before checkout.",
-            "add more food|can i add more" to "Yes! You can continue browsing and adding items before checkout.",
-            "customi[sz]e" to "Yes! You can add special instructions if the food item supports customization.",
+            "canteen location|where is the canteen|location ng canteen|nasaan ang canteen|saan ang canteen" to Pair(
+                "The SPCBA Canteen is located at the Main Student Center on campus. Pick up your orders at Counter 2!",
+                "Matatagpuan ang SPCBA Canteen sa Main Student Center ng campus. Kunin ang iyong order sa Counter 2!"
+            ),
 
-            // feedback
-            "rate my order|want to rate|leave a rating|rate the food" to "Sure! You can submit a rating after completing your order.",
-            "leave feedback|where can i give feedback|feedback" to
-                    "You can submit feedback through the FoodDash ratings and suggestions section.",
-            "delicious|yummy|tasty|masarap" to "We're happy you enjoyed your meal! Thank you for your feedback.",
-            "was cold|food was cold|came cold|malamig" to
-                    "We're sorry about your experience. Please submit feedback so the canteen can review it.",
-            "suggestion" to "We'd love to hear it! Please share your suggestion.",
-            "service was slow|too slow|so slow|slow service" to "We're sorry for the delay. Your feedback helps us improve.",
-            "report a problem|report problem|i have a problem" to
-                    "Please describe the issue so we can guide you on what to do next.",
+            "pay cash|cash on delivery|pay in cash|may cash ba|pwede cash|pwede ba cash" to Pair(
+                "FoodDash supports online payments only (GCash & Credit/Debit Card) to minimize wait times at the canteen counter.",
+                "Suportado lamang ng FoodDash ang online payment (GCash at Credit/Debit Card) upang mabilis at walang pila sa canteen counter."
+            ),
 
-            // account
-            "create an account|register|sign up|how do i sign up" to
-                    "Register using your SPCBA institutional email and complete the required information.",
-            "can t log ?in|cannot log ?in|login problem|can t login" to
-                    "Please verify your email and password. You can also use the forgot password feature.",
-            "forgot my password|forgot password|reset password" to
-                    "Select Forgot Password on the login screen to reset your password.",
-            "change my account|update my profile|change my information" to
-                    "Yes! You can update supported information through your profile settings.",
-            "log ?out|sign out" to "Open your profile and select Log Out.",
-            "spcba email" to "It helps verify that FoodDash is being used by authorized SPCBA users.",
-            "account secure|account safe|is my account" to
-                    "FoodDash uses account authentication to help protect your account."
+            "what can you do|what do you do|can you help|ano ang kaya mong gawin|paano ka makakatulong" to Pair(
+                "I can help you browse menus, place orders, check food availability & nutrients, and track your pickup orders!",
+                "Kaya kitang tulungan mag-browse ng menu, umorder, mag-check ng nutrients at availability ng pagkain, at i-track ang order mo!"
+            ),
+
+            "thank you|thanks|salamat|maraming salamat" to Pair(
+                "You're welcome! Enjoy your meal!",
+                "Walang anuman! Enjoy your meal!"
+            )
         )
 
-        val FAQ_RULES: List<Pair<Regex, String>> =
-            FAQ_RAW.map { (pattern, answer) -> Regex("\\b($pattern)\\b") to answer }
+        val FAQ_RULES: List<Pair<Regex, Pair<String, String>>> =
+            FAQ_RAW.map { (pattern, answerPair) -> Regex("\\b($pattern)\\b") to answerPair }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Timer
@@ -24,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,7 +95,8 @@ fun OrderTrackingScreen(
     orderId: String,
     viewModel: OrderTrackingViewModel,
     onBack: () -> Unit,
-    onRateOrder: () -> Unit
+    onRateOrder: () -> Unit,
+    onShowPickupQr: (String) -> Unit = {}
 ) {
     LaunchedEffect(orderId) { viewModel.track(orderId) }
     val order = viewModel.order
@@ -371,7 +372,33 @@ fun OrderTrackingScreen(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
+
+            // Show Pickup Pass QR Code Button (Step 11 Consumer Algorithm)
+            Button(
+                onClick = { onShowPickupQr(order.id) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Orange60)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.QrCode2,
+                    contentDescription = "Pickup QR Code",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Show Pickup QR Code 📱",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
 
             // Action Button for Completed Orders
             if (order.status.equals("Completed", ignoreCase = true)) {

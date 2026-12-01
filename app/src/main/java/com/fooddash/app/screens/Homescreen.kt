@@ -3,7 +3,6 @@ package com.fooddash.app.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -28,6 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +136,7 @@ fun HomeScreen(
                 shape = CircleShape,
                 elevation = FloatingActionButtonDefaults.elevation(6.dp)
             ) {
-                Icon(Icons.Filled.Chat, contentDescription = "FoodDash AI")
+                Icon(Icons.Default.Chat, contentDescription = "FoodDash AI")
             }
         },
         bottomBar = {
@@ -267,7 +269,7 @@ fun HomeScreen(
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
-                                                    Icons.Filled.ArrowBack, null,
+                                                    Icons.AutoMirrored.Filled.ArrowBack, null,
                                                     tint = Color.White,
                                                     modifier = Modifier.size(20.dp)
                                                 )

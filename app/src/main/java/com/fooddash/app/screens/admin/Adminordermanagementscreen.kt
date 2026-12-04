@@ -1,8 +1,13 @@
 package com.fooddash.app.screens.admin
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,43 +15,38 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fastfood
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavHostController
+import com.fooddash.app.model.Ingredient
 import com.fooddash.app.model.Order
-import com.fooddash.app.screens.admin.components.EmptyOrdersView
-import com.fooddash.app.screens.admin.components.OrderCategoryFilterRow
-import com.fooddash.app.screens.admin.components.PrimaryOrange
-import com.fooddash.app.screens.admin.components.TextDark
-import com.fooddash.app.screens.admin.components.TextMuted
-import com.fooddash.app.ui.theme.Brown50
-import com.fooddash.app.ui.theme.Brown90
-import com.fooddash.app.ui.theme.Cream20
-import com.fooddash.app.ui.theme.Orange60
+import com.fooddash.app.navigation.Routes
+import com.fooddash.app.screens.admin.components.*
+import com.fooddash.app.ui.theme.*
 import com.fooddash.app.util.BluetoothPrinterHelper
+import com.fooddash.app.viewmodel.AdminDashboardViewModel
 import com.fooddash.app.viewmodel.AdminOrderViewModel
+import com.fooddash.app.viewmodel.AuthViewModel
+import com.fooddash.app.viewmodel.CookLogItem
+import com.fooddash.app.viewmodel.DateFilterOption
+import com.fooddash.app.viewmodel.TopSellingDish
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
-
-private fun isOrderAlreadyPrinted(context: Context, orderId: String): Boolean {
-    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
-    return prefs.getBoolean("printed_$orderId", false)
-}
-
-private fun markOrderAsPrinted(context: Context, orderId: String) {
-    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
-    prefs.edit().putBoolean("printed_$orderId", true).apply()
-}
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,17 +57,15 @@ fun AdminOrderManagementScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN SIDE FOR BRAND NEW ORDERS ONLY ──
+    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN ORDERS SCREEN ──
     LaunchedEffect(viewModel.allOrders) {
-        val now = System.currentTimeMillis()
-        val brandNewOrders = viewModel.allOrders.filter { order ->
+        val pendingOrders = viewModel.allOrders.filter { order ->
             val isPendingStatus = order.status.equals("Order Placed", true) || order.status.equals("Pending", true)
-            val isNew = (now - order.createdAtMillis) < 120_000L // Created within the last 2 minutes
             val notPrinted = !isOrderAlreadyPrinted(context, order.id)
-            isPendingStatus && isNew && notPrinted
+            isPendingStatus && notPrinted
         }
 
-        for (order in brandNewOrders) {
+        for (order in pendingOrders) {
             markOrderAsPrinted(context, order.id)
             coroutineScope.launch {
                 try {
@@ -75,10 +73,12 @@ fun AdminOrderManagementScreen(
                     printerHelper.printOrderReceipt(order) { statusMsg ->
                         Log.d("AutoPrint", statusMsg)
                     }.onSuccess {
-                        Toast.makeText(context, "Auto-printed new order #${order.id.take(8).uppercase()}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Auto-printed order #${order.id.take(8).uppercase()}", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Log.w("AutoPrint", "Auto-print failed: ${err.message}")
                     }
                 } catch (e: Exception) {
-                    Log.e("AutoPrint", "Error: ${e.message}", e)
+                    Log.e("AutoPrint", "Error auto-printing order #${order.id}: ${e.message}", e)
                 }
             }
         }
@@ -173,6 +173,28 @@ fun ModernAdminOrderCard(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isPrinting by remember { mutableStateOf(false) }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val allGranted = permissions.values.all { it }
+        if (allGranted) {
+            coroutineScope.launch {
+                isPrinting = true
+                val printerHelper = BluetoothPrinterHelper(context)
+                printerHelper.printOrderReceipt(order) { statusMsg ->
+                    Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
+                }.onSuccess {
+                    Toast.makeText(context, "Receipt printed successfully!", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Printing failed", Toast.LENGTH_LONG).show()
+                }
+                isPrinting = false
+            }
+        } else {
+            Toast.makeText(context, "Bluetooth permissions are required to print receipts.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     // State with explicit type declaration to avoid compiler inference errors
     var ratingData: Map<String, Any>? by remember { mutableStateOf(null) }
@@ -392,17 +414,33 @@ fun ModernAdminOrderCard(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFFE3F2FD),
                         modifier = Modifier.clickable(enabled = !isPrinting) {
-                            coroutineScope.launch {
-                                isPrinting = true
-                                val printerHelper = BluetoothPrinterHelper(context)
-                                printerHelper.printOrderReceipt(order) { statusMsg ->
-                                    Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
-                                }.onSuccess {
-                                    Toast.makeText(context, "Receipt printed successfully!", Toast.LENGTH_SHORT).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "Printing failed", Toast.LENGTH_LONG).show()
+                            val printerHelper = BluetoothPrinterHelper(context)
+                            if (!printerHelper.hasBluetoothPermissions()) {
+                                val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    arrayOf(
+                                        Manifest.permission.BLUETOOTH_CONNECT,
+                                        Manifest.permission.BLUETOOTH_SCAN
+                                    )
+                                } else {
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.BLUETOOTH,
+                                        Manifest.permission.BLUETOOTH_ADMIN
+                                    )
                                 }
-                                isPrinting = false
+                                bluetoothPermissionLauncher.launch(perms)
+                            } else {
+                                coroutineScope.launch {
+                                    isPrinting = true
+                                    printerHelper.printOrderReceipt(order) { statusMsg ->
+                                        Toast.makeText(context, statusMsg, Toast.LENGTH_SHORT).show()
+                                    }.onSuccess {
+                                        Toast.makeText(context, "Receipt printed successfully!", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Printing failed", Toast.LENGTH_LONG).show()
+                                    }
+                                    isPrinting = false
+                                }
                             }
                         }
                     ) {

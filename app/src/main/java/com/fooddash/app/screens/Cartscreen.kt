@@ -20,11 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,9 +48,14 @@ fun CartScreen(
         cartViewModel.loadUserCart()
     }
 
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = Color(0xFFFAF6F2),
+        containerColor = backgroundColor,
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -60,7 +63,7 @@ fun CartScreen(
                         text = "My Cart 🛒",
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 20.sp,
-                        color = Color(0xFF1A1A1A)
+                        color = textColor
                     )
                 },
                 navigationIcon = {
@@ -68,12 +71,12 @@ fun CartScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color(0xFF1A1A1A)
+                            tint = textColor
                         )
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = Color(0xFFFAF6F2)
+                    containerColor = backgroundColor
                 )
             )
         },
@@ -87,7 +90,6 @@ fun CartScreen(
     ) { padding ->
 
         if (cartViewModel.items.isEmpty()) {
-            // ── Empty state ────────────────────────────────────────────────
             Box(
                 modifier = Modifier
                     .padding(padding)
@@ -100,7 +102,7 @@ fun CartScreen(
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xFFF5F5F5),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.size(100.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -108,7 +110,7 @@ fun CartScreen(
                                 imageVector = Icons.Filled.ShoppingBag,
                                 contentDescription = null,
                                 modifier = Modifier.size(48.dp),
-                                tint = Color(0xFFCCCCCC)
+                                tint = mutedColor
                             )
                         }
                     }
@@ -117,15 +119,13 @@ fun CartScreen(
                         text = "Your cart is empty.",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1A1A1A)
+                        color = textColor
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Add some delicious items to get started!",
                         fontSize = 13.sp,
-                        color = Color(0xFF9E9E9E),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 40.dp)
+                        color = mutedColor
                     )
                     Spacer(modifier = Modifier.height(24.dp))
                     Button(
@@ -146,7 +146,6 @@ fun CartScreen(
                 }
             }
         } else {
-            // ── Cart items ─────────────────────────────────────────────────
             Column(
                 modifier = Modifier
                     .padding(padding)
@@ -194,9 +193,8 @@ fun CartScreen(
                     }
                 }
 
-                // ── Order summary + checkout ───────────────────────────────
                 Surface(
-                    color = Color.White,
+                    color = surfaceColor,
                     shadowElevation = 16.dp,
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                 ) {
@@ -212,74 +210,47 @@ fun CartScreen(
                             Text(
                                 text = "Subtotal",
                                 fontSize = 14.sp,
-                                color = Color(0xFF9E9E9E)
+                                color = mutedColor
                             )
                             Text(
                                 text = "₱${cartViewModel.total.toInt()}",
                                 fontSize = 14.sp,
-                                color = Color(0xFF1A1A1A),
-                                fontWeight = FontWeight.Medium
+                                color = textColor
                             )
                         }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Delivery fee",
-                                fontSize = 14.sp,
-                                color = Color(0xFF9E9E9E)
-                            )
-                            Text(
-                                text = "FREE (Pickup)",
-                                fontSize = 14.sp,
-                                color = Color(0xFF2E7D32),
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        HorizontalDivider(color = Color(0xFFEEEEEE))
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
                                 text = "Total",
-                                fontWeight = FontWeight.ExtraBold,
                                 fontSize = 18.sp,
-                                color = Color(0xFF1A1A1A)
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textColor
                             )
                             Text(
                                 text = "₱${cartViewModel.total.toInt()}",
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 24.sp,
                                 color = BrandOrange
                             )
                         }
-
                         Spacer(modifier = Modifier.height(16.dp))
-
                         Button(
                             onClick = {
-                                val totalFormatted = "₱${cartViewModel.total.toInt()}"
-                                val generatedOrderId = "ORD-" + UUID.randomUUID().toString().take(8).uppercase()
-                                onProceedToPayment(totalFormatted, generatedOrderId)
+                                val total = cartViewModel.total.toInt().toString()
+                                val orderId = "ORD-" + UUID.randomUUID().toString().take(8).uppercase()
+                                onProceedToPayment(total, orderId)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp),
+                                .height(52.dp),
                             shape = RoundedCornerShape(50.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = BrandOrange)
                         ) {
                             Text(
-                                text = "Proceed to Checkout",
+                                text = "Proceed to Payment",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
@@ -299,10 +270,15 @@ private fun CartItemRow(
     onDecrease: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = surfaceColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -311,12 +287,10 @@ private fun CartItemRow(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFFFF3E0)),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.size(70.dp)
             ) {
                 AsyncImage(
                     model = cartItem.menuItem.imageUrl.ifBlank { "https://via.placeholder.com/150" },
@@ -333,7 +307,7 @@ private fun CartItemRow(
                     text = cartItem.menuItem.name,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1A1A1A),
+                    color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -352,7 +326,7 @@ private fun CartItemRow(
                     Text(
                         text = "Note: ${cartItem.specialRequest}",
                         fontSize = 11.sp,
-                        color = Color(0xFF9E9E9E),
+                        color = mutedColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -365,12 +339,12 @@ private fun CartItemRow(
                 ) {
                     QuantityButton(
                         onClick = onDecrease,
-                        backgroundColor = Color(0xFFF5F5F5)
+                        backgroundColor = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Remove,
                             contentDescription = "Decrease",
-                            tint = Color(0xFF1A1A1A),
+                            tint = textColor,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -380,7 +354,7 @@ private fun CartItemRow(
                         modifier = Modifier.padding(horizontal = 14.dp),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp,
-                        color = Color(0xFF1A1A1A)
+                        color = textColor
                     )
 
                     QuantityButton(
@@ -422,27 +396,12 @@ private fun QuantityButton(
     backgroundColor: Color,
     content: @Composable () -> Unit
 ) {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.85f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessHigh
-        ),
-        label = "qty_scale",
-        finishedListener = { pressed = false }
-    )
-
     Box(
         modifier = Modifier
-            .scale(scale)
             .size(30.dp)
             .clip(CircleShape)
             .background(backgroundColor)
-            .clickable {
-                pressed = true
-                onClick()
-            },
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         content()

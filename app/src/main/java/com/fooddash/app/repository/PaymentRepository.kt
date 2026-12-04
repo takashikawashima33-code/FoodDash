@@ -25,7 +25,9 @@ class PaymentRepository {
         phoneNumber: String,
         callbacks: PhoneAuthProvider.OnVerificationStateChangedCallbacks
     ) {
-        val options = PhoneAuthOptions.newBuilder()
+        val firebaseAuth = FirebaseAuth.getInstance()
+        firebaseAuth.firebaseAuthSettings.setAppVerificationDisabledForTesting(false)
+        val options = PhoneAuthOptions.newBuilder(firebaseAuth)
             .setPhoneNumber(phoneNumber)
             .setTimeout(60L, TimeUnit.SECONDS)
             .setActivity(activity)

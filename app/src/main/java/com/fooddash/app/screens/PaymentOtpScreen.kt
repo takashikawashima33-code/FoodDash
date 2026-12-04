@@ -75,6 +75,7 @@ fun PaymentOtpScreen(
     val otpDigits by viewModel.otpDigits.collectAsState()
     val countdown by viewModel.countdown.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val viewModelError by viewModel.error.collectAsState()
 
     val formattedPhone = remember(phoneNumber) { toE164PhNumber(phoneNumber) }
     val items = cartViewModel.items
@@ -102,6 +103,7 @@ fun PaymentOtpScreen(
     }
 
     val isComplete = otpDigits.all { it.length == 1 }
+    val displayError = verificationError ?: viewModelError
 
     Scaffold(
         containerColor = HeaderYellow,
@@ -368,12 +370,13 @@ fun PaymentOtpScreen(
                                 }
                             }
 
-                            if (verificationError != null) {
+                            if (displayError != null) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = verificationError!!,
-                                    color = StatusCancelled,
-                                    fontSize = 12.sp
+                                    text = displayError,
+                                    color = if (displayError.contains("Notice", ignoreCase = true) || displayError.contains("Verification", ignoreCase = true) || displayError.contains("Code", ignoreCase = true)) AccentOrangeRed else StatusCancelled,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
 

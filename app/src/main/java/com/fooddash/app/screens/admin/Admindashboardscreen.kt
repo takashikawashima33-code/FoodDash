@@ -1,5 +1,8 @@
 package com.fooddash.app.screens.admin
 
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -29,12 +33,24 @@ import androidx.navigation.NavHostController
 import com.fooddash.app.model.Ingredient
 import com.fooddash.app.navigation.Routes
 import com.fooddash.app.screens.admin.components.*
+import com.fooddash.app.util.BluetoothPrinterHelper
 import com.fooddash.app.viewmodel.AdminDashboardViewModel
 import com.fooddash.app.viewmodel.AuthViewModel
 import com.fooddash.app.viewmodel.CookLogItem
 import com.fooddash.app.viewmodel.DateFilterOption
 import com.fooddash.app.viewmodel.TopSellingDish
+import kotlinx.coroutines.launch
 import java.util.Locale
+
+fun isOrderAlreadyPrinted(context: Context, orderId: String): Boolean {
+    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
+    return prefs.getBoolean("printed_$orderId", false)
+}
+
+fun markOrderAsPrinted(context: Context, orderId: String) {
+    val prefs = context.getSharedPreferences("admin_printed_orders_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("printed_$orderId", true).apply()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,11 +60,40 @@ fun AdminDashboardScreen(
     navController: NavHostController,
     onTabSelected: (AdminTab) -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     LaunchedEffect(Unit) {
         viewModel.fetchDashboardData()
         authViewModel.fetchPendingRequests()
+    }
+
+    // ── AUTOMATIC RECEIPT PRINTING ON ADMIN DASHBOARD WHEN USER ORDERS ──
+    LaunchedEffect(viewModel.recentOrders) {
+        val pendingOrders = viewModel.recentOrders.filter { order ->
+            val isPendingStatus = order.status.equals("Order Placed", true) || order.status.equals("Pending", true)
+            val notPrinted = !isOrderAlreadyPrinted(context, order.id)
+            isPendingStatus && notPrinted
+        }
+
+        for (order in pendingOrders) {
+            markOrderAsPrinted(context, order.id)
+            coroutineScope.launch {
+                try {
+                    val printerHelper = BluetoothPrinterHelper(context)
+                    printerHelper.printOrderReceipt(order) { statusMsg ->
+                        Log.d("AutoPrint", statusMsg)
+                    }.onSuccess {
+                        Toast.makeText(context, "Auto-printed order #${order.id.take(8).uppercase()}", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Log.w("AutoPrint", "Auto-print failed: ${err.message}")
+                    }
+                } catch (e: Exception) {
+                    Log.e("AutoPrint", "Error auto-printing order #${order.id}: ${e.message}", e)
+                }
+            }
+        }
     }
 
     Scaffold(

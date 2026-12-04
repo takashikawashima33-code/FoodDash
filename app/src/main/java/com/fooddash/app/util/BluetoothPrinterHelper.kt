@@ -9,6 +9,8 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.fooddash.app.model.Order
@@ -61,6 +63,15 @@ class BluetoothPrinterHelper(private val context: Context) {
         targetDevice: BluetoothDevice? = null,
         onStatusUpdate: (String) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        fun postStatus(msg: String) {
+            mainHandler.post {
+                try {
+                    onStatusUpdate(msg)
+                } catch (_: Exception) {}
+            }
+        }
+
         try {
             if (!hasBluetoothPermissions()) {
                 return@withContext Result.failure(SecurityException("Bluetooth permission required. Please enable Bluetooth permission in Settings."))
@@ -79,7 +90,7 @@ class BluetoothPrinterHelper(private val context: Context) {
             }
 
             val deviceName = deviceToConnect.name.orEmpty().ifBlank { "Officom PT210" }
-            onStatusUpdate("Connecting to $deviceName...")
+            postStatus("Connecting to $deviceName...")
 
             bluetoothAdapter?.cancelDiscovery()
 
@@ -97,7 +108,7 @@ class BluetoothPrinterHelper(private val context: Context) {
 
             val outputStream: OutputStream = socket.outputStream
 
-            onStatusUpdate("Printing receipt...")
+            postStatus("Printing receipt...")
 
             val receiptBytes = buildReceiptBytes(order)
             outputStream.write(receiptBytes)
@@ -106,7 +117,7 @@ class BluetoothPrinterHelper(private val context: Context) {
             delay(500)
             socket.close()
 
-            onStatusUpdate("Receipt printed on $deviceName!")
+            postStatus("Receipt printed on $deviceName!")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Printer error: ${e.message}", e)

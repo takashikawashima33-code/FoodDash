@@ -1,5 +1,9 @@
 package com.fooddash.app.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,11 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.fooddash.app.viewmodel.PaymentViewModel
 
 private val HeaderYellow      = Color(0xFFF5CB58)
@@ -55,11 +61,19 @@ fun PaymentGcashScreen(
     onBack: () -> Unit,
     onProceedToOtp: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var phoneInput by remember { mutableStateOf("") }
 
     val digitsOnly = phoneInput
     val isValidPhone = digitsOnly.length == 10 && digitsOnly.startsWith("9")
     val fullPhoneNumber = "+63$digitsOnly"
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.updateGcashNumber(digitsOnly)
+        onProceedToOtp(fullPhoneNumber)
+    }
 
     Scaffold(
         containerColor = SheetOffWhite,
@@ -78,8 +92,17 @@ fun PaymentGcashScreen(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.updateGcashNumber(digitsOnly)
-                            onProceedToOtp(fullPhoneNumber)
+                            val hasPermission = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.SEND_SMS
+                            ) == PackageManager.PERMISSION_GRANTED
+
+                            if (!hasPermission) {
+                                smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                            } else {
+                                viewModel.updateGcashNumber(digitsOnly)
+                                onProceedToOtp(fullPhoneNumber)
+                            }
                         },
                         enabled = isValidPhone,
                         modifier = Modifier

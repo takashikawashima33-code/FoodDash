@@ -64,6 +64,7 @@ import com.fooddash.app.screens.admin.AdminDashboardScreen
 import com.fooddash.app.screens.admin.AdminInventoryScreen
 import com.fooddash.app.screens.admin.AdminMenuManagementScreen
 import com.fooddash.app.screens.admin.AdminMoreScreen
+import com.fooddash.app.screens.admin.AdminNotificationsScreen
 import com.fooddash.app.screens.admin.AdminOrderManagementScreen
 import com.fooddash.app.screens.admin.AdminSettingsScreen
 import com.fooddash.app.screens.admin.AdminTab
@@ -720,6 +721,13 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             )
         }
 
+        composable(Routes.ADMIN_NOTIFICATIONS) {
+            AdminNotificationsScreen(
+                navController = navController,
+                onTabSelected = { tab -> navigateToAdminTab(tab) }
+            )
+        }
+
         composable(Routes.NOTIFICATIONS) {
             val notificationsViewModel: NotificationsViewModel = viewModel()
             NotificationsScreen(
@@ -727,6 +735,11 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
                 cartViewModel = cartViewModel,
                 onBack = { navController.popBackStack() },
                 onTabSelected = { tab -> navigateToTab(tab) },
+                onAdminTabSelected = { route ->
+                    navController.navigate(route) {
+                        popUpTo(Routes.ADMIN_DASHBOARD) { inclusive = false }
+                    }
+                },
                 onNotificationClick = { orderId ->
                     if (orderId.isNotBlank()) {
                         navController.navigate(Routes.orderTracking(orderId))

@@ -5,10 +5,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -16,11 +16,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fooddash.app.model.AppNotification
+import com.fooddash.app.navigation.Routes
+import com.fooddash.app.screens.admin.AdminBottomBar
+import com.fooddash.app.screens.admin.AdminTab
 import com.fooddash.app.screens.common.BottomTab
 import com.fooddash.app.screens.common.FoodDashBottomBar
 import com.fooddash.app.viewmodel.CartViewModel
 import com.fooddash.app.viewmodel.NotificationTab
 import com.fooddash.app.viewmodel.NotificationsViewModel
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,23 +38,56 @@ fun NotificationsScreen(
     cartViewModel: CartViewModel,
     onBack: () -> Unit,
     onTabSelected: (BottomTab) -> Unit,
+    onAdminTabSelected: (String) -> Unit = {},
     onNotificationClick: (String) -> Unit
 ) {
+    var isAdmin by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+            try {
+                val doc = FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
+                isAdmin = doc.getString("role").orEmpty().equals("Admin", ignoreCase = true)
+            } catch (_: Exception) {}
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Notifications") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
                 }
             )
         },
         bottomBar = {
-            FoodDashBottomBar(
-                current = BottomTab.HOME,
-                cartBadgeCount = cartViewModel.itemCount,
-                onTabSelected = onTabSelected
-            )
+            if (isAdmin) {
+                AdminBottomBar(
+                    current = AdminTab.DASHBOARD,
+                    onTabSelected = { adminTab ->
+                        when (adminTab) {
+                            AdminTab.DASHBOARD -> onAdminTabSelected(Routes.ADMIN_DASHBOARD)
+                            AdminTab.MENU -> onAdminTabSelected(Routes.ADMIN_MENU)
+                            AdminTab.ORDERS -> onAdminTabSelected(Routes.ADMIN_ORDERS)
+                            AdminTab.INVENTORY -> onAdminTabSelected(Routes.ADMIN_INVENTORY)
+                            AdminTab.MORE -> onAdminTabSelected(Routes.ADMIN_MORE)
+                        }
+                    }
+                )
+            } else {
+                FoodDashBottomBar(
+                    current = BottomTab.HOME,
+                    cartBadgeCount = cartViewModel.itemCount,
+                    onTabSelected = onTabSelected
+                )
+            }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {

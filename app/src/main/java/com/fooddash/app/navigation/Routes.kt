@@ -41,6 +41,7 @@ object Routes {
     const val ADMIN_MENU = "admin_menu"
     const val ADMIN_INVENTORY = "admin_inventory"
     const val ADMIN_ORDERS = "admin_orders"
+    const val ADMIN_NOTIFICATIONS = "admin_notifications"
     const val ADMIN_MORE = "admin_more"
     const val ADMIN_SETTINGS = "admin_settings"
 

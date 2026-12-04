@@ -116,11 +116,6 @@ fun AdminDashboardScreen(
                         )
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = {}) {
-                        Icon(Icons.Filled.Menu, contentDescription = "Menu Navigation", tint = TextDark)
-                    }
-                },
                 actions = {
                     BadgedBox(
                         badge = {
@@ -143,7 +138,7 @@ fun AdminDashboardScreen(
                             IconButton(
                                 onClick = {
                                     viewModel.markOrdersSeen()
-                                    navController.navigate(Routes.NOTIFICATIONS)
+                                    navController.navigate(Routes.ADMIN_NOTIFICATIONS)
                                 },
                                 modifier = Modifier.size(40.dp)
                             ) {

@@ -39,7 +39,10 @@ fun AdminInventoryScreen(
     viewModel: AdminInventoryViewModel,
     onTabSelected: (AdminTab) -> Unit
 ) {
-    var selectedTopTab by remember { mutableIntStateOf(0) } // 0 = Ingredients, 1 = Dish Menu
+    var selectedTopTab by remember(viewModel.selectedTab) { mutableIntStateOf(viewModel.selectedTab) }
+    LaunchedEffect(viewModel.selectedTab) {
+        selectedTopTab = viewModel.selectedTab
+    }
     var showAddIngredientDialog by remember { mutableStateOf(false) }
     var showAddDishDialog by remember { mutableStateOf(false) }
     var dishToEdit by remember { mutableStateOf<MenuItem?>(null) }
@@ -176,7 +179,10 @@ fun AdminInventoryScreen(
                 ) {
                     Tab(
                         selected = selectedTopTab == 0,
-                        onClick = { selectedTopTab = 0 },
+                        onClick = {
+                            selectedTopTab = 0
+                            viewModel.selectedTab = 0
+                        },
                         text = {
                             Text(
                                 text = "🛒 Ingredients",
@@ -189,6 +195,7 @@ fun AdminInventoryScreen(
                         selected = selectedTopTab == 1,
                         onClick = {
                             selectedTopTab = 1
+                            viewModel.selectedTab = 1
                             viewModel.fetchMenuItems()
                         },
                         text = {

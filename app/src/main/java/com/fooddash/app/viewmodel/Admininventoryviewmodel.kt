@@ -24,6 +24,8 @@ class AdminInventoryViewModel(
     private val db = FirebaseFirestore.getInstance()
     private var dishesListener: ListenerRegistration? = null
 
+    var selectedTab by mutableStateOf(0)
+
     var ingredients by mutableStateOf<List<Ingredient>>(emptyList())
         private set
 

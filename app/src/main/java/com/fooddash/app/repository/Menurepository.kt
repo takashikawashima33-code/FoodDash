@@ -3,185 +3,153 @@ package com.fooddash.app.repository
 import android.util.Log
 import com.fooddash.app.model.Category
 import com.fooddash.app.model.MenuItem
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-
-private const val TAG = "FoodDashDebug"
+import java.util.Locale
 
 class MenuRepository(
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     private val menuCollection = firestore.collection("menuItems")
     private val categoryCollection = firestore.collection("categories")
 
-    // --- LANDING FEED METHODS (Logged-out friendly) ---
-
-    suspend fun getLandingFeedItems(limit: Long = 8): List<MenuItem> {
-        return try {
-            val snapshot = menuCollection
-                .get()
-                .await()
-
-            snapshot.documents
-                .mapNotNull { doc ->
-                    doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-                }
-                .sortedBy { it.sortOrder }
-                .take(limit.toInt())
-        } catch (e: Exception) {
-            Log.e(TAG, "getLandingFeedItems() error: ${e.message}", e)
-            emptyList()
-        }
+    private suspend fun logActivity(title: String, details: String, type: String) {
+        try {
+            val user = FirebaseAuth.getInstance().currentUser
+            val performedBy = user?.displayName?.ifBlank { user.email } ?: "Admin"
+            val ref = firestore.collection("activity_logs").document()
+            val now = System.currentTimeMillis()
+            val data = hashMapOf<String, Any?>(
+                "id" to ref.id,
+                "title" to title,
+                "details" to details,
+                "type" to type,
+                "performedBy" to performedBy,
+                "timestamp" to FieldValue.serverTimestamp(),
+                "createdAtMillis" to now
+            )
+            ref.set(data).await()
+        } catch (_: Exception) {}
     }
 
-    suspend fun getLandingItemById(id: String): MenuItem? {
-        return try {
-            val doc = menuCollection.document(id).get().await()
-            doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-        } catch (e: Exception) {
-            Log.e(TAG, "getLandingItemById() error: ${e.message}", e)
-            null
-        }
-    }
-
-    suspend fun getLandingPreviewItems(limit: Long = 6): List<MenuItem> {
-        return try {
-            val snapshot = menuCollection
-                .get()
-                .await()
-
-            snapshot.documents
-                .mapNotNull { doc ->
-                    doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-                }
-                .sortedBy { it.sortOrder }
-                .take(limit.toInt())
-        } catch (e: Exception) {
-            Log.e(TAG, "getLandingPreviewItems() error: ${e.message}", e)
-            emptyList()
-        }
-    }
-
-    // --- READ / OBSERVE METHODS ---
-
-    fun observeAllItems(): Flow<List<MenuItem>> = callbackFlow {
-        Log.d(TAG, "observeAllItems() -> attaching open listener to 'menuItems'")
-
-        val firestoreListener = menuCollection
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Log.e(TAG, "observeAllItems() listener ERROR: ${error.message}", error)
-                    close(error)
-                    return@addSnapshotListener
-                }
-
-                val items = snapshot?.documents?.mapNotNull { doc ->
-                    doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-                }?.sortedBy { it.sortOrder } ?: emptyList()
-
-                Log.d(TAG, "observeAllItems() -> EMITTING items (${items.size})")
-                trySend(items)
-            }
-
-        awaitClose {
-            Log.d(TAG, "observeAllItems() -> removing listener")
-            firestoreListener.remove()
-        }
+    suspend fun getAllVisibleItems(): List<MenuItem> = try {
+        val snapshot = menuCollection.get().await()
+        snapshot.documents.mapNotNull { doc ->
+            val item = doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+            if (item != null && item.available) item else null
+        }.sortedBy { it.sortOrder }
+    } catch (e: Exception) {
+        Log.e("MenuRepository", "Error getting visible items", e)
+        emptyList()
     }
 
     fun observeVisibleItems(): Flow<List<MenuItem>> = callbackFlow {
-        Log.d(TAG, "observeVisibleItems() -> attaching open listener to 'menuItems'")
-
-        val firestoreListener = menuCollection
-            .whereEqualTo("available", true)
-            .addSnapshotListener { snapshot, error ->
+        val registration = menuCollection
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
-                    Log.e(TAG, "observeVisibleItems() listener ERROR: ${error.message}", error)
-                    close(error)
+                    Log.e("MenuRepository", "Error observing visible items", error)
                     return@addSnapshotListener
                 }
 
-                val items = snapshot?.documents?.mapNotNull { doc ->
-                    doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-                }?.sortedBy { it.sortOrder } ?: emptyList()
+                if (snapshot != null) {
+                    val items = snapshot.documents.mapNotNull { doc ->
+                        val item = doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+                        if (item != null && item.available) item else null
+                    }.sortedBy { it.sortOrder }
 
-                Log.d(TAG, "observeVisibleItems() -> EMITTING available items (${items.size})")
-                trySend(items)
+                    trySend(items)
+                }
             }
+        awaitClose { registration.remove() }
+    }
 
-        awaitClose {
-            Log.d(TAG, "observeVisibleItems() -> removing listener")
-            firestoreListener.remove()
+    suspend fun getAllItems(): List<MenuItem> = try {
+        val snapshot = menuCollection.get().await()
+        snapshot.documents.mapNotNull { doc ->
+            doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+        }.sortedBy { it.sortOrder }
+    } catch (e: Exception) {
+        Log.e("MenuRepository", "Error getting all items", e)
+        emptyList()
+    }
+
+    suspend fun getMenuItemsFromServer(): Result<List<MenuItem>> = runCatching {
+        val snapshot = menuCollection.get(Source.SERVER).await()
+        snapshot.documents.mapNotNull { doc ->
+            doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+        }.sortedBy { it.sortOrder }
+    }
+
+    fun observeAllItems(): Flow<List<MenuItem>> = callbackFlow {
+        val registration = menuCollection
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    Log.e("MenuRepository", "Error observing all items", error)
+                    return@addSnapshotListener
+                }
+
+                if (snapshot != null) {
+                    val items = snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+                    }.sortedBy { it.sortOrder }
+
+                    trySend(items)
+                }
+            }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun getCategories(): List<Category> = try {
+        val snapshot = categoryCollection.orderBy("sortOrder", Query.Direction.ASCENDING).get().await()
+        snapshot.documents.mapNotNull { doc ->
+            doc.toObject(Category::class.java)?.copy(id = doc.id)
         }
+    } catch (e: Exception) {
+        Log.e("MenuRepository", "Error getting categories", e)
+        emptyList()
     }
 
     fun observeCategories(): Flow<List<Category>> = callbackFlow {
-        Log.d(TAG, "observeCategories() -> attaching listener")
-
-        val firestoreListener = categoryCollection
-            .addSnapshotListener { snapshot, error ->
+        val registration = categoryCollection.orderBy("sortOrder", Query.Direction.ASCENDING)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
-                    Log.e(TAG, "observeCategories() listener ERROR: ${error.message}", error)
-                    close(error)
+                    Log.e("MenuRepository", "Error observing categories", error)
                     return@addSnapshotListener
                 }
 
-                val categories = snapshot?.documents?.mapNotNull { doc ->
-                    doc.toObject(Category::class.java)?.copy(id = doc.id)
-                }?.sortedBy { it.sortOrder } ?: emptyList()
-
-                Log.d(TAG, "observeCategories() -> EMITTING categories (${categories.size})")
-                trySend(categories)
+                if (snapshot != null) {
+                    val categories = snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(Category::class.java)?.copy(id = doc.id)
+                    }
+                    trySend(categories)
+                }
             }
-
-        awaitClose {
-            Log.d(TAG, "observeCategories() -> removing listener")
-            firestoreListener.remove()
-        }
+        awaitClose { registration.remove() }
     }
 
-    suspend fun getMenuItems(): Result<List<MenuItem>> {
+    suspend fun getItemById(itemId: String): MenuItem? {
         return try {
-            val snapshot = menuCollection.get().await()
-            val items = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-            }.sortedBy { it.sortOrder }
-            Result.success(items)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getMenuItemsFromServer(): Result<List<MenuItem>> {
-        return try {
-            val snapshot = menuCollection.get(Source.SERVER).await()
-            val items = snapshot.documents.mapNotNull { doc ->
-                doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
-            }.sortedBy { it.sortOrder }
-            Result.success(items)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getMenuItemById(id: String): MenuItem? {
-        return try {
-            val doc = menuCollection.document(id).get().await()
+            val doc = menuCollection.document(itemId).get().await()
             doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
         } catch (e: Exception) {
             null
         }
     }
+
+    suspend fun getLandingItemById(itemId: String): MenuItem? = getItemById(itemId)
+
+    suspend fun getLandingFeedItems(limit: Int = 10): List<MenuItem> = try {
+        getAllVisibleItems().take(limit)
+    } catch (_: Exception) { emptyList() }
 
     // --- WRITE / UPDATE / DELETE METHODS ---
 
@@ -207,6 +175,13 @@ class MenuRepository(
             "updatedAt"         to FieldValue.serverTimestamp()
         )
         docRef.set(data).await()
+
+        val stockInfo = if (item.stock != null) " with ${item.stock} initial servings" else ""
+        logActivity(
+            title = "Added New Dish",
+            details = "Added '${item.name.trim()}' (${item.category}) for ₱${String.format(Locale.US, "%.2f", item.price)}$stockInfo",
+            type = "ADD_MENU"
+        )
     }
 
     suspend fun updateMenuItem(item: MenuItem): Result<Unit> = runCatching {
@@ -227,86 +202,94 @@ class MenuRepository(
             "updatedAt"         to FieldValue.serverTimestamp()
         )
         docRef.set(data, SetOptions.merge()).await()
-    }
 
-    suspend fun updateAvailability(itemId: String, available: Boolean): Result<Unit> = runCatching {
-        menuCollection.document(itemId).update(
-            mapOf(
-                "available" to available,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-    }
-
-    suspend fun updateSoldOutStatus(itemId: String, soldOut: Boolean): Result<Unit> = runCatching {
-        val newStock = if (soldOut) 0 else 1
-        menuCollection.document(itemId).update(
-            mapOf(
-                "soldOut"           to soldOut,
-                "stock"             to newStock,
-                "servingsAvailable" to newStock,
-                "updatedAt"         to FieldValue.serverTimestamp()
-            )
-        ).await()
-    }
-
-    suspend fun updateBulkAvailability(available: Boolean): Result<Unit> = runCatching {
-        val snapshot = menuCollection.get().await()
-        val batch = firestore.batch()
-        for (doc in snapshot.documents) {
-            batch.update(
-                doc.reference,
-                mapOf(
-                    "available" to available,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        batch.commit().await()
+        val stockInfo = if (item.stock != null) " — set stock to ${item.stock} servings" else ""
+        logActivity(
+            title = "Restocked / Updated Servings",
+            details = "Updated '${item.name.trim()}' (${item.category})$stockInfo",
+            type = "RESTOCK"
+        )
     }
 
     suspend fun deleteMenuItem(itemId: String): Result<Unit> = runCatching {
         menuCollection.document(itemId).delete().await()
     }
 
-    // --- CATEGORY METHODS ---
+    suspend fun updateAvailability(itemId: String, available: Boolean): Result<Unit> = runCatching {
+        menuCollection.document(itemId)
+            .update("available", available, "updatedAt", FieldValue.serverTimestamp())
+            .await()
+    }
+
+    suspend fun updateBulkAvailability(available: Boolean): Result<Unit> = runCatching {
+        val snapshot = menuCollection.get().await()
+        val batch = firestore.batch()
+        snapshot.documents.forEach { doc ->
+            batch.update(doc.reference, "available", available, "updatedAt", FieldValue.serverTimestamp())
+        }
+        batch.commit().await()
+    }
+
+    suspend fun updateBulkAvailability(available: Boolean, itemIds: List<String>): Result<Unit> = runCatching {
+        val batch = firestore.batch()
+        itemIds.forEach { id ->
+            val ref = menuCollection.document(id)
+            batch.update(ref, "available", available, "updatedAt", FieldValue.serverTimestamp())
+        }
+        batch.commit().await()
+    }
+
+    suspend fun updateBulkAvailability(itemIds: List<String>, available: Boolean): Result<Unit> =
+        updateBulkAvailability(available, itemIds)
+
+    suspend fun updateSoldOutStatus(itemId: String, soldOut: Boolean): Result<Unit> = runCatching {
+        menuCollection.document(itemId)
+            .update(
+                mapOf(
+                    "soldOut" to soldOut,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .await()
+    }
 
     suspend fun addCategory(categoryName: String): Result<Unit> = runCatching {
         val docRef = categoryCollection.document()
-        val category = Category(
-            id = docRef.id,
-            name = categoryName.trim(),
-            sortOrder = 0,
-            createdAt = Timestamp.now(),
-            updatedAt = Timestamp.now()
+        val data = hashMapOf(
+            "id" to docRef.id,
+            "name" to categoryName.trim(),
+            "sortOrder" to 99,
+            "createdAt" to FieldValue.serverTimestamp()
         )
-        docRef.set(category).await()
+        docRef.set(data).await()
     }
 
-    suspend fun updateCategory(category: Category): Result<Unit> = runCatching {
-        categoryCollection.document(category.id).update(
-            mapOf(
-                "name"      to category.name,
-                "sortOrder" to category.sortOrder,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-    }
+    suspend fun getItemsForCategory(categoryName: String): List<MenuItem> = try {
+        val snapshot = menuCollection.whereEqualTo("category", categoryName).get().await()
+        snapshot.documents.mapNotNull { doc ->
+            doc.toObject(MenuItem::class.java)?.copy(id = doc.id)
+        }
+    } catch (_: Exception) { emptyList() }
 
     suspend fun deleteCategory(categoryId: String): Result<Unit> = runCatching {
         categoryCollection.document(categoryId).delete().await()
     }
 
-    suspend fun getItemsForCategory(categoryName: String): List<MenuItem> {
-        val snapshot = menuCollection.whereEqualTo("category", categoryName).get().await()
-        return snapshot.documents.mapNotNull { it.toObject(MenuItem::class.java)?.copy(id = it.id) }
-            .sortedBy { it.sortOrder }
-    }
-
     suspend fun reorderItems(item1: MenuItem, item2: MenuItem): Result<Unit> = runCatching {
         val batch = firestore.batch()
-        batch.update(menuCollection.document(item1.id), "sortOrder", item2.sortOrder)
-        batch.update(menuCollection.document(item2.id), "sortOrder", item1.sortOrder)
+        val ref1 = menuCollection.document(item1.id)
+        val ref2 = menuCollection.document(item2.id)
+        batch.update(ref1, "sortOrder", item2.sortOrder)
+        batch.update(ref2, "sortOrder", item1.sortOrder)
+        batch.commit().await()
+    }
+
+    suspend fun reorderItems(items: List<MenuItem>): Result<Unit> = runCatching {
+        val batch = firestore.batch()
+        items.forEachIndexed { index, item ->
+            val ref = menuCollection.document(item.id)
+            batch.update(ref, "sortOrder", index)
+        }
         batch.commit().await()
     }
 }

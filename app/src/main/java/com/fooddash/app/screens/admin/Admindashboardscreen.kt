@@ -492,16 +492,14 @@ private fun OverviewDateFilters(viewModel: AdminDashboardViewModel) {
 private fun QuickActionsRow(onTabSelected: (AdminTab) -> Unit, navController: NavHostController) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         QuickActionItem(label = "Cook Dish", icon = "🍳", boxColor = PrimaryOrange) {
-            onTabSelected(AdminTab.INVENTORY)
+            navController.navigate("admin_inventory?tab=1")
         }
         QuickActionItem(label = "Restock", icon = "📦", boxColor = Color(0xFF2E7D32)) {
-            onTabSelected(AdminTab.INVENTORY)
-        }
-        QuickActionItem(label = "Add Dish", icon = "🍽️", boxColor = Color(0xFF7B1FA2)) {
-            onTabSelected(AdminTab.INVENTORY)
+            navController.navigate("admin_inventory?tab=0")
         }
         QuickActionItem(label = "View Log", icon = "📋", boxColor = Color(0xFFC62828)) {
             navController.navigate("activity_log")

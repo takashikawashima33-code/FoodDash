@@ -60,6 +60,7 @@ import com.fooddash.app.screens.SettingsScreen
 import com.fooddash.app.screens.SplashScreen
 import com.fooddash.app.screens.SuggestionBoxScreen
 import com.fooddash.app.screens.TermsAndPrivacyScreen
+import com.fooddash.app.screens.admin.AdminActivityLogScreen
 import com.fooddash.app.screens.admin.AdminDashboardScreen
 import com.fooddash.app.screens.admin.AdminInventoryScreen
 import com.fooddash.app.screens.admin.AdminMenuManagementScreen
@@ -870,6 +871,13 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             )
         }
 
+        composable("activity_log") {
+            AdminActivityLogScreen(
+                navController = navController,
+                onTabSelected = { tab -> navigateToAdminTab(tab) }
+            )
+        }
+
         composable(Routes.ADMIN_MENU) {
             val adminMenuViewModel: AdminMenuViewModel = viewModel()
             AdminMenuManagementScreen(
@@ -884,8 +892,15 @@ fun FoodDashNavGraph(navController: NavHostController = rememberNavController())
             )
         }
 
-        composable(Routes.ADMIN_INVENTORY) {
+        composable(
+            route = "admin_inventory?tab={tab}",
+            arguments = listOf(navArgument("tab") { defaultValue = "0" })
+        ) { backStackEntry ->
+            val tabArg = backStackEntry.arguments?.getString("tab")?.toIntOrNull() ?: 0
             val adminInventoryViewModel: AdminInventoryViewModel = viewModel()
+            LaunchedEffect(tabArg) {
+                adminInventoryViewModel.selectedTab = tabArg
+            }
             AdminInventoryScreen(
                 viewModel = adminInventoryViewModel,
                 onTabSelected = { tab -> navigateToAdminTab(tab) }
